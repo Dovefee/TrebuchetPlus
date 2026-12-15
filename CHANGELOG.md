@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.8 — 2026-12-15 (fix kedip: penyebab asli)
+- Log debug v0.6.7: selama gesture Trebuchet manggil `TaskView#applyTranslationX` (dari animasi
+  `setTaskOffsetTranslationX`, 42x) yang nimpa translationX kartu tiap frame, lalu stacking nimpa balik
+  -> kedip & tumpukan ketuker.
+- Offset stacking sekarang ditambah di hook after `applyTranslationX` (X = taskOffset + fillDismissGap + offset),
+  dan stacking manggil `applyTranslationX` bukan `setTranslationX` langsung. Sama kayak desain upstream.
+- Default balik ke tumpukan iOS selama gesture (`trebuchetplus_stack_live` default 1). Mode blend v0.6.7 tetap ada (0).
+
 ## 0.6.7 — 2026-12-15 (fix kedip: cara cadangan)
 - v0.6.6 (urutan gambar sendiri) nggak ngefek ke kedip -> penyebab bukan urutan gambar.
 - Selama swipe-up dari app ditahan (live tile), tumpukan iOS nggak nyentuh kartu (layout bawaan Trebuchet);

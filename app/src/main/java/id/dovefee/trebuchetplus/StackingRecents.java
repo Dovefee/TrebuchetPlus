@@ -33,8 +33,13 @@ import de.robv.android.xposed.XposedHelpers;
  *   rapet   : adb shell settings put global trebuchetplus_stack_tight 0.72    (default v3)
  *   mode    : adb shell settings put global trebuchetplus_stack_mode 0   (0 = v3, 1 = iOS, default 1)
  *   iOS     : adb shell settings put global trebuchetplus_ios_peek 0.36  (lebar tumpukan kiri, x lebar kartu)
- *   gesture : adb shell settings put global trebuchetplus_stack_live 1   (1 = tumpukan iOS juga selama
- *             swipe-up ditahan; default 0 = layout bawaan selama gesture, lalu transisi 250ms ke iOS)
+ *   gesture : adb shell settings put global trebuchetplus_stack_live 0   (0 = layout bawaan selama
+ *             swipe-up ditahan lalu transisi 250ms; default 1 = tumpukan iOS juga selama gesture)
+ *
+ * PENTING (v0.6.8): posisi X kartu = mTaskOffsetTranslationX + mFillDismissGapTranslationX + offset kita.
+ * Trebuchet nulis setTranslationX lewat TaskView#applyTranslationX tiap frame animasi gesture, jadi
+ * offset kita WAJIB ditambahin di hook after applyTranslationX, jangan setTranslationX langsung
+ * (dulu dua-duanya saling timpa -> kartu kedip/ketuker).
  *   debug   : adb shell settings put global trebuchetplus_stack_dbg 1    (log siapa yang ngubah posisi kartu)
  *
  * Mode iOS: posisi kartu = fungsi langsung dari posisi scroll (nggak ada smoothing antar frame,
@@ -81,6 +86,7 @@ final class StackingRecents {
     private static long sLiveEndAt, sDbgAt2;
     private static final String F_ORDER_ON = "tp_stack_order_on";
     private static Class<?> sRvCls;
+    private static Method sApplyTx;
     private static boolean sOrderLogged;
 
     private StackingRecents() {}
@@ -141,10 +147,22 @@ final class StackingRecents {
                 View child = (View) param.thisObject;
                 Object z = XposedHelpers.getAdditionalInstanceField(child, F_Z);
                 Object off = XposedHelpers.getAdditionalInstanceField(child, F_OFFSET);
-                if (off instanceof Float) {
+                if (off instanceof Float) setOffset(child, (Float) off);
+            }
+        });
+        // Trebuchet: applyTranslationX() = setTranslationX(taskOffset + fillDismissGap). Offset kita ditambah di sini.
+        sApplyTx = XposedHelpers.findMethodExactIfExists(sTaskView, "applyTranslationX");
+        if (sApplyTx != null) sApplyTx.setAccessible(true);
+        Hooks.hook(cl, TV, "applyTranslationX", new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                if (!sOn) return;
+                View c = (View) param.thisObject;
+                Object off = XposedHelpers.getAdditionalInstanceField(c, F_OFFSET);
+                if (off instanceof Float && (Float) off != 0f) {
                     sInApply = true;
                     try {
-                        child.setTranslationX((Float) off);
+                        c.setTranslationX(c.getTranslationX() + (Float) off);
                     } finally {
                         sInApply = false;
                     }
@@ -152,6 +170,19 @@ final class StackingRecents {
             }
         });
         installDebug(cl);
+    }
+
+    /** Simpen offset kita, lalu suruh Trebuchet ngitung ulang X (base dia + offset kita lewat hook). */
+    private static void setOffset(View c, float offset) {
+        XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
+        if (sApplyTx != null) {
+            try {
+                sApplyTx.invoke(c);
+                return;
+            } catch (Throwable ignored) {
+            }
+        }
+        c.setTranslationX(offset);   // cadangan kalau applyTranslationX nggak ada
     }
 
     /** Debug: siapa (selain kita) yang ngubah posisi/skala kartu selama swipe-up ditahan. */
@@ -202,7 +233,7 @@ final class StackingRecents {
                     + " spacing=" + sp + " tight=" + ti + " peek=" + pk);
         }
         sMode = mode;
-        sLiveMode = Settings.Global.getInt(cr, KEY_LIVE, 0);
+        sLiveMode = Settings.Global.getInt(cr, KEY_LIVE, 1);
         sDbg = Settings.Global.getInt(cr, KEY_DBG, 0) != 0;
         sPeek = pk;
         sOn = on;
@@ -370,8 +401,7 @@ final class StackingRecents {
                 c.setScaleY(scale);
                 if (weight[i] > 0.98f && c != sRunning) c.setAlpha(1f - 0.02f * p);
             }
-            XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
-            c.setTranslationX(offset);
+            setOffset(c, offset);
         }
         applyDrawOrder(rv);
     }
@@ -417,10 +447,9 @@ final class StackingRecents {
             if (!sWasLive) {
                 sWasLive = true;
                 for (View c : cards) {
-                    c.setTranslationX(0f);
+                    setOffset(c, 0f);
                     c.setScaleX(1f);
                     c.setScaleY(1f);
-                    XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, 0f);
                     IosRecents.setLabelFocus(c, 1f);
                 }
                 if (!sLiveLogged) {
@@ -499,8 +528,7 @@ final class StackingRecents {
             float z = 100f + 10f * clamp(p, -9f, 9f);   // kanan selalu di atas kiri
             XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
             // urutan tumpukan diatur lewat getChildDrawingOrder, bukan translationZ
-            XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
-            c.setTranslationX(offset);
+            setOffset(c, offset);
             IosRecents.setLabelFocus(c, 1f + ((1f - Math.abs(p) * 2f) - 1f) * g);
         }
     }
@@ -519,12 +547,19 @@ final class StackingRecents {
             View c = rv.getChildAt(i);
             if (c == null || !sTaskView.isInstance(c)) continue;
             Object off = XposedHelpers.getAdditionalInstanceField(c, F_OFFSET);
-            if (off instanceof Float && (Float) off != 0f) {
-                c.setTranslationX(0f);
-                c.setTranslationZ(0f);
-            }
             XposedHelpers.removeAdditionalInstanceField(c, F_OFFSET);
             XposedHelpers.removeAdditionalInstanceField(c, F_Z);
+            if (off instanceof Float && (Float) off != 0f) {
+                if (sApplyTx != null) {
+                    try {
+                        sApplyTx.invoke(c);
+                    } catch (Throwable ignored) {
+                        c.setTranslationX(0f);
+                    }
+                } else {
+                    c.setTranslationX(0f);
+                }
+            }
         }
     }
 
