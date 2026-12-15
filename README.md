@@ -11,8 +11,8 @@ Device: Redmi 5A (riva), Vector v2.2. Bukan launcher baru, bukan edit APK Trebuc
 | v0.3.0 ✅ | Double tap to sleep di area kosong home (`WorkspaceTouchListener.onTouch`) |
 | v0.4.0 ✅ | Stacking recents (rebuild dari upstream C70246247/AOSPStackingRecent) |
 | v0.5.0 ✅ | Info RAM/suhu di recents |
-| v0.6.0 | Recents ala iOS: Clear all di samping Screenshot, sudut bulat, ikon + nama, background gelap |
-| opsional | Ukuran ikon/label; screenshot 3 jari (hook framework, default OFF) |
+| v0.6.x ✅ | Recents ala iOS: Clear all di samping Screenshot, sudut bulat, kartu lebih kecil, ikon + nama di atas kartu, menu ringkas, background gelap (stabil: v0.6.9) |
+| known issue | Tumpukan kiri kedip waktu swipe-up dari app ditahan (lihat AGENTS.md bagian 7) |
 
 ## Setup sekali (Windows, PowerShell 7, tanpa Android Studio)
 ```
@@ -26,6 +26,11 @@ Device: Redmi 5A (riva), Vector v2.2. Bukan launcher baru, bukan edit APK Trebuc
 ```
 Output: `app\build\outputs\apk\debug\app-debug.apk`
 
+## Rilis APK
+```
+.\scripts\release.ps1        # APK release ke ..\TrebuchetPlus-apk\TrebuchetPlus-vX.Y.Z.apk
+```
+
 ## Tes
 ```
 .\scripts\deploy.ps1          # build + install + restart Trebuchet + log
@@ -33,6 +38,7 @@ Output: `app\build\outputs\apk\debug\app-debug.apk`
 Sekali aja di awal: Vector → Modules → TrebuchetPlus → ON → centang `com.android.launcher3`.
 
 ## Aturan kerja
+Konteks lengkap buat AI/orang lain: [AGENTS.md](AGENTS.md).
 - Semua hook lewat `Hooks.hook(...)` (log OK/MISS, gagal nggak bikin crash).
 - Toggle per fitur. Satu fitur satu build; commit + tag tiap stabil.
 - Uninstall mod stacking lama sebelum tes fitur stacking.
