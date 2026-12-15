@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">TrebuchetPlus</string>
+    <string name="xposed_description">Fitur tambahan buat Trebuchet LineageOS 18.1 (com.android.launcher3). v0.1: setup + cek hook, belum ada fitur.</string>
+</resources>
