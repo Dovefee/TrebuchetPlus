@@ -170,12 +170,29 @@ final class StackingRecents {
             if (d > 10f) step = d;
         }
 
+        // Kartu app yang lagi jalan sengaja dibikin transparan sama Trebuchet selama gesture
+        // swipe-up (yang kelihatan itu jendela app aslinya, "live tile"). Dulu itu kebaca sebagai
+        // "kartu lagi ditutup", jadi kartu kiri ketarik ke tengah lalu lompat pas gesture selesai.
+        View running = null;
+        try {
+            Object r = XposedHelpers.callMethod(rv, "getRunningTaskView");
+            if (r instanceof View) running = (View) r;
+        } catch (Throwable ignored) {
+        }
+
         float[] dist = new float[n], prog = new float[n], weight = new float[n];
         for (int i = 0; i < n; i++) {
             View c = cards.get(i);
             dist[i] = c.getLeft() + c.getWidth() / 2f - center;
+            if (c == running && Math.abs(c.getTranslationY()) < 1f) {
+                prog[i] = 0f;
+                weight[i] = 1f;
+                continue;
+            }
             float drag = curve(clamp(Math.abs(c.getTranslationY()) / Math.max(1f, c.getHeight() * 0.65f), 0f, 1f));
-            float fade = c.getAlpha() < 0.98f ? curve(clamp(1f - c.getAlpha(), 0f, 1f)) : 0f;
+            // alpha cuma dihitung kalau kartunya emang lagi gerak keluar (swipe tutup)
+            float fade = (c.getAlpha() < 0.98f && Math.abs(c.getTranslationY()) > 1f)
+                    ? curve(clamp(1f - c.getAlpha(), 0f, 1f)) : 0f;
             prog[i] = Math.max(drag, fade);
             weight[i] = (c.getVisibility() == View.VISIBLE && c.getAlpha() >= 0.05f) ? 1f - prog[i] : 0f;
         }

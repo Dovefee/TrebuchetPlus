@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.6.2 — 2026-12-15 (recents iOS: perbaikan transisi + ikon + menu)
+- Fix glitch masuk recents dari app: kartu yang lagi jalan (transparan selama gesture, live tile)
+  dulu kebaca "lagi ditutup" -> kartu kiri ketarik ke tengah lalu lompat. Sekarang dikecualiin.
+  Alpha juga cuma dihitung kalau kartu lagi gerak keluar.
+- Ikon + nama app di atas kartu (`trebuchetplus_ios_iconpos`, 1 default). Long press kartu = buka menu.
+- Menu long press: lebar 70%, tanpa header, baris ikon+teks, sudut 14dp (`trebuchetplus_ios_menu`).
+- Clear all lama di ujung disembunyiin + nggak bisa di-scroll ke situ (`trebuchetplus_ios_oldclear`).
+- Sudut kartu default 28dp.
+
 ## 0.6.1 — 2026-12-15 (recents ala iOS, perbaikan + layout)
 - Fix Clear all: `RecentsView#dismissAllTasks` ternyata private -> diambil via reflection dari RecentsView.
 - Fix sudut kartu: `TaskCornerRadius#get` ke-inline di ROM (hook nggak pernah kepanggil) ->
