@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.5 — 2026-12-15 (fix kedip tumpukan kiri + menu ngepas)
+- Fix tumpukan kiri bolak-balik (Phone/Messaging tukeran) selama swipe-up dari app: titik tengah diambil
+  dari kartu app yang jalan selama live tile, bukan dari scroll. Log `stack dbg` maks 12 baris per gesture.
+- Menu long press: lebar ngikutin teks opsi terpanjang (min 170dp, maks 70% kartu), padding atas = bawah 6dp,
+  divider opsi dimatiin.
+
 ## 0.6.4 — 2026-12-15 (fix kedip + tweak tampilan)
 - Fix kartu app kedip selama swipe-up dari app: stacking nge-set alpha kartu yang lagi jalan ke 1 tiap frame,
   padahal Trebuchet nahan di 0 (live tile). Sekarang alpha kartu itu nggak pernah disentuh.

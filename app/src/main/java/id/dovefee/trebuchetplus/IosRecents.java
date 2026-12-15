@@ -522,28 +522,6 @@ final class IosRecents {
         if (!on(c) || gi(c, KEY_MENU, 1) == 0) return;
         int ok = 0;
 
-        // 1. lebar 70% kartu + posisi di tengah kartu
-        try {
-            ViewGroup.LayoutParams lp = menu.getLayoutParams();
-            if (lp != null && lp.width > 0) {
-                Object base = XposedHelpers.getAdditionalInstanceField(menu, "tp_ios_menu_w");
-                int full = lp.width;
-                if (base instanceof Integer && full == Math.round((Integer) base * 0.7f)) full = (Integer) base;
-                XposedHelpers.setAdditionalInstanceField(menu, "tp_ios_menu_w", full);
-                lp.width = Math.round(full * 0.7f);
-                menu.setLayoutParams(lp);
-                float shift = (full - lp.width) / 2f;
-                XposedHelpers.setAdditionalInstanceField(menu, F_MENU_SHIFT, shift);
-                Object bx = XposedHelpers.getAdditionalInstanceField(menu, F_MENU_BASEX);
-                float baseX = bx instanceof Float ? (Float) bx : menu.getX();
-                XposedHelpers.setAdditionalInstanceField(menu, F_MENU_BASEX, baseX);
-                menu.setX(baseX + shift);
-            }
-            ok++;
-        } catch (Throwable t) {
-            L.e("ios: menu lebar/posisi", t);
-        }
-
         // 2. header (ikon + nama) dibuang. JANGAN setVisibility ke ikon: IconView#setAlpha
         //    manggil setVisibility, plus LayoutTransition -> loop sampai StackOverflow (v0.6.2).
         try {
@@ -591,7 +569,18 @@ final class IosRecents {
             if (opts instanceof ViewGroup) {
                 ViewGroup og = (ViewGroup) opts;
                 og.setLayoutTransition(null);
-                int padH = (int) dp(c, 16), padV = (int) dp(c, 12), icon22 = (int) dp(c, 22);
+                og.setPadding(0, 0, 0, 0);
+                if (og instanceof LinearLayout) ((LinearLayout) og).setShowDividers(LinearLayout.SHOW_DIVIDER_NONE);
+                ViewGroup.LayoutParams olp = og.getLayoutParams();
+                if (olp instanceof ViewGroup.MarginLayoutParams) {
+                    ((ViewGroup.MarginLayoutParams) olp).topMargin = 0;
+                    ((ViewGroup.MarginLayoutParams) olp).bottomMargin = 0;
+                    og.setLayoutParams(olp);
+                }
+                // menu nempel ke isi: padding atas = bawah
+                int pv = (int) dp(c, 6);
+                menu.setPadding(menu.getPaddingLeft(), pv, menu.getPaddingRight(), pv);
+                int padH = (int) dp(c, 16), padV = (int) dp(c, 11), icon22 = (int) dp(c, 22);
                 for (int i = 0; i < og.getChildCount(); i++) {
                     View row = og.getChildAt(i);
                     if (!(row instanceof LinearLayout)) continue;
@@ -630,10 +619,59 @@ final class IosRecents {
             L.e("ios: menu opsi", t);
         }
 
+        // 5. lebar ngikutin isi (maks 70% kartu) + posisi di tengah kartu
+        try {
+            ViewGroup.LayoutParams lp = menu.getLayoutParams();
+            if (lp != null && lp.width > 0) {
+                Object base = XposedHelpers.getAdditionalInstanceField(menu, "tp_ios_menu_w");
+                Object last = XposedHelpers.getAdditionalInstanceField(menu, "tp_ios_menu_w_set");
+                int full = lp.width;
+                if (base instanceof Integer && last instanceof Integer && full == (Integer) last) full = (Integer) base;
+                XposedHelpers.setAdditionalInstanceField(menu, "tp_ios_menu_w", full);
+                int content = menuContentWidth(menu, c);
+                int max = Math.round(full * 0.7f);
+                int w = content > 0 ? Math.max((int) dp(c, 170), Math.min(max, content)) : max;
+                lp.width = w;
+                menu.setLayoutParams(lp);
+                XposedHelpers.setAdditionalInstanceField(menu, "tp_ios_menu_w_set", w);
+                float shift = (full - w) / 2f;
+                XposedHelpers.setAdditionalInstanceField(menu, F_MENU_SHIFT, shift);
+                Object bx = XposedHelpers.getAdditionalInstanceField(menu, F_MENU_BASEX);
+                float baseX = bx instanceof Float ? (Float) bx : menu.getX();
+                XposedHelpers.setAdditionalInstanceField(menu, F_MENU_BASEX, baseX);
+                menu.setX(baseX + shift);
+            }
+            ok++;
+        } catch (Throwable t) {
+            L.e("ios: menu lebar/posisi", t);
+        }
+
         if (!sMenuLogged) {
             sMenuLogged = true;
-            L.i("ios: menu long press dirapihin (" + ok + "/4 langkah OK)");
+            L.i("ios: menu long press dirapihin (" + ok + "/5 langkah OK)");
         }
+    }
+
+    /** Lebar yang dibutuhin opsi terpanjang: padding + ikon + jarak + teks. */
+    private static int menuContentWidth(ViewGroup menu, Context c) {
+        Object opts = XposedHelpers.getObjectField(menu, "mOptionLayout");
+        if (!(opts instanceof ViewGroup)) return 0;
+        ViewGroup og = (ViewGroup) opts;
+        float maxText = 0f;
+        for (int i = 0; i < og.getChildCount(); i++) {
+            View row = og.getChildAt(i);
+            if (!(row instanceof ViewGroup)) continue;
+            ViewGroup rg = (ViewGroup) row;
+            for (int j = 0; j < rg.getChildCount(); j++) {
+                View ch = rg.getChildAt(j);
+                if (ch instanceof TextView) {
+                    TextView t = (TextView) ch;
+                    maxText = Math.max(maxText, t.getPaint().measureText(String.valueOf(t.getText())));
+                }
+            }
+        }
+        if (maxText <= 0f) return 0;
+        return Math.round(dp(c, 16) * 2 + dp(c, 22) + dp(c, 12) + maxText + dp(c, 24));
     }
 
     /** Tombol Clear all lama: nggak kelihatan & nggak bisa diklik, apa pun alpha-nya. */

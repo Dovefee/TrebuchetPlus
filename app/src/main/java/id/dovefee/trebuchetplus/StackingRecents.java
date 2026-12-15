@@ -66,6 +66,8 @@ final class StackingRecents {
     private static boolean sRunLogged, sErrLogged;
     /** Kartu app yang lagi jalan. Alpha-nya diatur Trebuchet (0 selama gesture = live tile). */
     private static View sRunning;
+    private static long sDbgAt;
+    private static int sDbgLeft;
 
     private StackingRecents() {}
 
@@ -182,6 +184,29 @@ final class StackingRecents {
         } catch (Throwable ignored) {
         }
         sRunning = running;
+
+        // Selama swipe-up dari app (live tile), scroll RecentsView belum tentu udah di halaman app
+        // yang jalan, jadi titik tengah dari scroll bisa nunjuk kartu lain -> urutan tumpukan kiri
+        // bolak-balik (kedip). Selama itu, titik tengah diambil dari kartu app yang lagi jalan.
+        if (running != null && running.getParent() == rv) {
+            float runCenter = running.getLeft() + running.getWidth() / 2f;
+            boolean live = running.getAlpha() < 0.99f;
+            int runIdx = cards.indexOf(running);
+            if (live || (scroll == 0 && runIdx > 0)) {
+                if (live && sDbgLeft > 0) {
+                    long now = SystemClock.uptimeMillis();
+                    if (now - sDbgAt > 250) {
+                        sDbgAt = now;
+                        sDbgLeft--;
+                        L.i("stack dbg: live scroll=" + scroll + " centerScroll=" + Math.round(center)
+                                + " centerRun=" + Math.round(runCenter) + " runIdx=" + runIdx + "/" + n);
+                    }
+                }
+                center = runCenter;
+            } else {
+                sDbgLeft = 12;   // gesture berikutnya boleh nge-log lagi (maks 12 baris)
+            }
+        }
 
         float[] dist = new float[n], prog = new float[n], weight = new float[n];
         for (int i = 0; i < n; i++) {
