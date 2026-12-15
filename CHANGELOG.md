@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.0 — 2026-12-15 (recents ala iOS, tahap 1)
+- `IosRecents`: tombol Clear all di samping Screenshot (`RecentsView#dismissAllTasks`), sudut kartu 20dp
+  (`TaskCornerRadius#get`), ikon kiri atas + nama app (`TaskView#setOrientationState/setIcon`),
+  background lebih gelap 0.65 (`OverviewState#getOverviewScrimAlpha`, bawaan 0.5).
+- Blur nggak dipakai: `ro.surface_flinger.supports_background_blur` kosong di riva.
+- Info RAM: format `RAM bebas <MB> / <total GB>`.
+- Setting `trebuchetplus_ios*` (lihat komentar di IosRecents.java).
+
 ## 0.5.0 — 2026-12-15 (info RAM/suhu di recents)
 - `RecentsInfo`: TextView di atas baris tombol recents (after `OverviewActionsView#onFinishInflate`).
   Isi: RAM terpakai/total, suhu baterai, suhu CPU (thermal zone, otomatis; hilang kalau nggak kebaca).

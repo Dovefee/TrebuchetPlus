@@ -138,7 +138,8 @@ final class RecentsInfo {
             ActivityManager.MemoryInfo mi = new ActivityManager.MemoryInfo();
             am.getMemoryInfo(mi);
             double gb = 1024.0 * 1024 * 1024;
-            sb.append(String.format(ID, "RAM %.1f/%.1f GB", (mi.totalMem - mi.availMem) / gb, mi.totalMem / gb));
+            long freeMb = mi.availMem / (1024L * 1024L);
+            sb.append(String.format(ID, "RAM bebas %d MB / %.1f GB", freeMb, mi.totalMem / gb));
         }
 
         Intent bat = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));

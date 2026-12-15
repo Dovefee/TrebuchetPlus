@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">TrebuchetPlus</string>
-    <string name="xposed_description">Fitur tambahan buat Trebuchet LineageOS 18.1 (com.android.launcher3). v0.5: tile Screenshot + Kunci layar, double tap to sleep, stacking recents, info RAM/suhu di recents.</string>
+    <string name="xposed_description">Fitur tambahan buat Trebuchet LineageOS 18.1 (com.android.launcher3). v0.5: tile Screenshot + Kunci layar, double tap to sleep, stacking recents, info RAM/suhu, recents ala iOS.</string>
 
     <string name="a11y_label">TrebuchetPlus</string>
     <string name="a11y_description">Dipakai TrebuchetPlus buat kunci layar dan screenshot dari tile Quick Settings. Nggak membaca isi layar.</string>

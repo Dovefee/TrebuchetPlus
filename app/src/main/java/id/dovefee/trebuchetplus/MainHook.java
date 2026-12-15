@@ -27,6 +27,7 @@ public class MainHook implements IXposedHookLoadPackage {
             install("dt2s", () -> DoubleTapToSleep.install(lpparam.classLoader));
             install("stack", () -> StackingRecents.install(lpparam.classLoader));
             install("info", () -> RecentsInfo.install(lpparam.classLoader));
+            install("ios", () -> IosRecents.install(lpparam.classLoader));
         } catch (Throwable t) {
             // Jangan pernah bikin launcher crash gara-gara module
             L.e("init gagal", t);
