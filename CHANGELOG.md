@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.6.3 — 2026-12-15 (menu long press + Clear all lama)
+- Fix menu: v0.6.2 StackOverflow (`IconView#setAlpha` -> setVisibility -> LayoutTransition loop) bikin
+  latar/opsi nggak kerapihin. Header sekarang dikecilin pakai ukuran 0 (tanpa setVisibility), tiap langkah try/catch.
+- Menu di tengah kartu (after `TaskMenuView#setPosition`), sudut 14dp juga waktu animasi
+  (`createOpenCloseOutlineProvider` -> mStartRadius/mEndRadius).
+- Tahan kartu 300ms buat buka menu (`trebuchetplus_ios_hold`), tap setelah menu kebuka nggak buka app.
+- Clear all lama: teks transparan + background null (sebelumnya masih samar pas overscroll).
+
 ## 0.6.2 — 2026-12-15 (recents iOS: perbaikan transisi + ikon + menu)
 - Fix glitch masuk recents dari app: kartu yang lagi jalan (transparan selama gesture, live tile)
   dulu kebaca "lagi ditutup" -> kartu kiri ketarik ke tengah lalu lompat. Sekarang dikecualiin.

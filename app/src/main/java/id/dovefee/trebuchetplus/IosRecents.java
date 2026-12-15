@@ -46,6 +46,7 @@ import de.robv.android.xposed.XposedHelpers;
  *   trebuchetplus_ios_iconpos   1 = ikon di atas kartu (default), 0 = setengah di kartu (R)
  *   trebuchetplus_ios_menu      0 = menu long press bawaan (langsung)
  *   trebuchetplus_ios_oldclear  1 = tampilin lagi Clear all lama di ujung (R)
+ *   trebuchetplus_ios_hold      lama tahan kartu buat buka menu (ms), default 300 (R)
  * Restart launcher: adb shell am force-stop com.android.launcher3
  */
 final class IosRecents {
@@ -60,6 +61,10 @@ final class IosRecents {
     static final String KEY_ICONPOS = "trebuchetplus_ios_iconpos";
     static final String KEY_MENU = "trebuchetplus_ios_menu";
     static final String KEY_OLDCLEAR = "trebuchetplus_ios_oldclear";
+    static final String KEY_HOLD = "trebuchetplus_ios_hold";
+    static final int MENU_RADIUS_DP = 14;
+    private static final String F_MENU_SHIFT = "tp_ios_menu_shift";
+    private static final String F_MENU_BASEX = "tp_ios_menu_basex";
     static final String TMV = "com.android.quickstep.views.TaskMenuView";
     static final String CAB = "com.android.quickstep.views.ClearAllButton";
     private static Class<?> sMenuCls;
@@ -107,6 +112,8 @@ final class IosRecents {
                 Context c = ((View) param.thisObject).getContext();
                 if (hideOldClear(c)) {
                     XposedHelpers.setBooleanField(param.thisObject, "mDisallowScrollToClearAll", true);
+                    Object cab = XposedHelpers.getObjectField(param.thisObject, "mClearAllButton");
+                    if (cab instanceof View) ghost((View) cab);
                 }
             }
         });
@@ -236,10 +243,7 @@ final class IosRecents {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 View b = (View) param.thisObject;
-                if (hideOldClear(b.getContext())) {
-                    b.setAlpha(0f);
-                    b.setClickable(false);
-                }
+                if (hideOldClear(b.getContext())) ghost(b);
             }
         });
 
@@ -254,6 +258,30 @@ final class IosRecents {
                 } catch (Throwable t) {
                     L.e("ios: gagal rapihin menu", t);
                 }
+            }
+        });
+
+        // 7b. Sudut menu waktu animasi buka/tutup (radius bawaannya ikut sudut kartu asli 3.5px)
+        Hooks.hook(cl, TMV, "createOpenCloseOutlineProvider", new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                Context c = ((View) param.thisObject).getContext();
+                Object p = param.getResult();
+                if (p == null || !on(c) || gi(c, KEY_MENU, 1) == 0) return;
+                float r = dp(c, MENU_RADIUS_DP);
+                XposedHelpers.setFloatField(p, "mStartRadius", r);
+                XposedHelpers.setFloatField(p, "mEndRadius", r);
+            }
+        });
+        // 7c. Menu di tengah kartu: setPosition nge-set X absolut, jadi geser ulang tiap dipanggil
+        Hooks.hook(cl, TMV, "setPosition", float.class, float.class, "com.android.launcher3.touch.PagedOrientationHandler",
+                new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                View m = (View) param.thisObject;
+                XposedHelpers.setAdditionalInstanceField(m, F_MENU_BASEX, m.getX());
+                Object s = XposedHelpers.getAdditionalInstanceField(m, F_MENU_SHIFT);
+                if (s instanceof Float) m.setX(m.getX() + (Float) s);
             }
         });
 
@@ -366,15 +394,45 @@ final class IosRecents {
         XposedHelpers.setAdditionalInstanceField(tv, F_LABEL, label);
 
         if (gi(c, KEY_ICONPOS, 1) != 0 && sMenuCls != null) {
-            tv.setOnLongClickListener(v -> {
-                try {
-                    v.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
-                    XposedHelpers.callStaticMethod(sMenuCls, "showForTask", v);
-                    return true;
-                } catch (Throwable t) {
-                    L.e("ios: long press menu gagal", t);
-                    return false;
+            tv.setOnLongClickListener(v -> openMenu(v));
+            final int hold = Math.max(150, gi(c, KEY_HOLD, 300));
+            final float slop = android.view.ViewConfiguration.get(c).getScaledTouchSlop();
+            final boolean[] fired = {false};
+            final float[] down = new float[2];
+            final Runnable trigger = () -> {
+                fired[0] = true;
+                tv.cancelLongPress();          // biar long press bawaan nggak ikut jalan
+                openMenu(tv);
+            };
+            tv.setOnTouchListener((v, e) -> {
+                switch (e.getActionMasked()) {
+                    case android.view.MotionEvent.ACTION_DOWN:
+                        fired[0] = false;
+                        down[0] = e.getRawX();
+                        down[1] = e.getRawY();
+                        v.postDelayed(trigger, hold);
+                        break;
+                    case android.view.MotionEvent.ACTION_MOVE:
+                        if (Math.abs(e.getRawX() - down[0]) > slop || Math.abs(e.getRawY() - down[1]) > slop) {
+                            v.removeCallbacks(trigger);
+                        }
+                        break;
+                    case android.view.MotionEvent.ACTION_UP:
+                        v.removeCallbacks(trigger);
+                        if (fired[0]) {        // menu udah kebuka: jangan dianggap tap (buka app)
+                            fired[0] = false;
+                            v.setPressed(false);
+                            return true;
+                        }
+                        break;
+                    case android.view.MotionEvent.ACTION_CANCEL:
+                        v.removeCallbacks(trigger);
+                        fired[0] = false;
+                        break;
+                    default:
+                        break;
                 }
+                return false;
             });
         }
     }
@@ -423,73 +481,144 @@ final class IosRecents {
         }
     }
 
+    private static boolean openMenu(View taskView) {
+        try {
+            taskView.performHapticFeedback(android.view.HapticFeedbackConstants.LONG_PRESS);
+            XposedHelpers.callStaticMethod(sMenuCls, "showForTask", taskView);
+            return true;
+        } catch (Throwable t) {
+            L.e("ios: long press menu gagal", t);
+            return false;
+        }
+    }
+
+    /** Tiap langkah dibungkus sendiri: kalau satu gagal, sisanya tetap jalan. */
     private static void styleMenu(ViewGroup menu) {
         Context c = menu.getContext();
         if (!on(c) || gi(c, KEY_MENU, 1) == 0) return;
+        int ok = 0;
 
-        // lebar 70% kartu, tetap rata kiri sama kartu
-        ViewGroup.LayoutParams lp = menu.getLayoutParams();
-        if (lp != null && lp.width > 0) {
-            Object base = XposedHelpers.getAdditionalInstanceField(menu, "tp_ios_menu_w");
-            int full = lp.width;
-            if (base instanceof Integer && full == Math.round((Integer) base * 0.7f)) full = (Integer) base;
-            XposedHelpers.setAdditionalInstanceField(menu, "tp_ios_menu_w", full);
-            lp.width = Math.round(full * 0.7f);
-            menu.setLayoutParams(lp);
+        // 1. lebar 70% kartu + posisi di tengah kartu
+        try {
+            ViewGroup.LayoutParams lp = menu.getLayoutParams();
+            if (lp != null && lp.width > 0) {
+                Object base = XposedHelpers.getAdditionalInstanceField(menu, "tp_ios_menu_w");
+                int full = lp.width;
+                if (base instanceof Integer && full == Math.round((Integer) base * 0.7f)) full = (Integer) base;
+                XposedHelpers.setAdditionalInstanceField(menu, "tp_ios_menu_w", full);
+                lp.width = Math.round(full * 0.7f);
+                menu.setLayoutParams(lp);
+                float shift = (full - lp.width) / 2f;
+                XposedHelpers.setAdditionalInstanceField(menu, F_MENU_SHIFT, shift);
+                Object bx = XposedHelpers.getAdditionalInstanceField(menu, F_MENU_BASEX);
+                float baseX = bx instanceof Float ? (Float) bx : menu.getX();
+                XposedHelpers.setAdditionalInstanceField(menu, F_MENU_BASEX, baseX);
+                menu.setX(baseX + shift);
+            }
+            ok++;
+        } catch (Throwable t) {
+            L.e("ios: menu lebar/posisi", t);
         }
 
-        // header (ikon + nama) disembunyiin: nama udah ada di atas kartu
-        Object icon = XposedHelpers.getObjectField(menu, "mTaskIcon");
-        Object name = XposedHelpers.getObjectField(menu, "mTaskName");
-        if (icon instanceof View) ((View) icon).setVisibility(View.GONE);
-        if (name instanceof View) ((View) name).setVisibility(View.GONE);
+        // 2. header (ikon + nama) dibuang. JANGAN setVisibility ke ikon: IconView#setAlpha
+        //    manggil setVisibility, plus LayoutTransition -> loop sampai StackOverflow (v0.6.2).
+        try {
+            Object icon = XposedHelpers.getObjectField(menu, "mTaskIcon");
+            Object name = XposedHelpers.getObjectField(menu, "mTaskName");
+            for (Object o : new Object[]{icon, name}) {
+                if (!(o instanceof View)) continue;
+                View v = (View) o;
+                if (v.getParent() instanceof ViewGroup) ((ViewGroup) v.getParent()).setLayoutTransition(null);
+                ViewGroup.LayoutParams l = v.getLayoutParams();
+                if (l != null) {
+                    l.height = 0;
+                    if (l instanceof ViewGroup.MarginLayoutParams) {
+                        ((ViewGroup.MarginLayoutParams) l).topMargin = 0;
+                        ((ViewGroup.MarginLayoutParams) l).bottomMargin = 0;
+                    }
+                    v.setLayoutParams(l);
+                }
+                v.setPadding(0, 0, 0, 0);
+                if (v instanceof TextView) ((TextView) v).setText("");
+            }
+            ok++;
+        } catch (Throwable t) {
+            L.e("ios: menu header", t);
+        }
 
-        // latar sudut bulat
-        boolean night = (c.getResources().getConfiguration().uiMode
-                & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
-        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
-        bg.setCornerRadius(dp(c, 14));
-        bg.setColor(night ? 0xF22C2C2E : 0xF7FFFFFF);
-        menu.setBackground(bg);
+        // 3. latar sudut bulat
+        try {
+            boolean night = (c.getResources().getConfiguration().uiMode
+                    & android.content.res.Configuration.UI_MODE_NIGHT_MASK) == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+            android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+            bg.setCornerRadius(dp(c, MENU_RADIUS_DP));
+            bg.setColor(night ? 0xF22C2C2E : 0xF7FFFFFF);
+            menu.setBackground(bg);
+            menu.setOutlineProvider(android.view.ViewOutlineProvider.BACKGROUND);
+            menu.setClipToOutline(true);
+            ok++;
+        } catch (Throwable t) {
+            L.e("ios: menu latar", t);
+        }
 
-        // tiap opsi jadi baris: ikon kiri, teks kanan
-        Object opts = XposedHelpers.getObjectField(menu, "mOptionLayout");
-        if (opts instanceof ViewGroup) {
-            ViewGroup og = (ViewGroup) opts;
-            int padH = (int) dp(c, 16), padV = (int) dp(c, 12), icon24 = (int) dp(c, 22);
-            for (int i = 0; i < og.getChildCount(); i++) {
-                View row = og.getChildAt(i);
-                if (!(row instanceof LinearLayout)) continue;
-                LinearLayout ll = (LinearLayout) row;
-                ll.setOrientation(LinearLayout.HORIZONTAL);
-                ll.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-                ll.setPadding(padH, padV, padH, padV);
-                ll.setMinimumHeight(0);
-                for (int j = 0; j < ll.getChildCount(); j++) {
-                    View ch = ll.getChildAt(j);
-                    ViewGroup.LayoutParams clp = ch.getLayoutParams();
-                    if (ch instanceof TextView) {
-                        ((TextView) ch).setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
-                        if (clp instanceof LinearLayout.LayoutParams) {
-                            LinearLayout.LayoutParams l2 = (LinearLayout.LayoutParams) clp;
-                            l2.width = 0;
-                            l2.weight = 1f;
-                            l2.topMargin = 0;
-                            l2.setMarginStart((int) dp(c, 12));
-                            ch.setLayoutParams(l2);
+        // 4. tiap opsi jadi baris: ikon kiri, teks kanan; garis pemisah dibuang
+        try {
+            Object opts = XposedHelpers.getObjectField(menu, "mOptionLayout");
+            if (opts instanceof ViewGroup) {
+                ViewGroup og = (ViewGroup) opts;
+                og.setLayoutTransition(null);
+                int padH = (int) dp(c, 16), padV = (int) dp(c, 12), icon22 = (int) dp(c, 22);
+                for (int i = 0; i < og.getChildCount(); i++) {
+                    View row = og.getChildAt(i);
+                    if (!(row instanceof LinearLayout)) continue;
+                    LinearLayout ll = (LinearLayout) row;
+                    ll.setOrientation(LinearLayout.HORIZONTAL);
+                    ll.setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                    ll.setPadding(padH, padV, padH, padV);
+                    ll.setMinimumHeight(0);
+                    for (int j = 0; j < ll.getChildCount(); j++) {
+                        View ch = ll.getChildAt(j);
+                        ViewGroup.LayoutParams clp = ch.getLayoutParams();
+                        if (ch instanceof TextView) {
+                            ((TextView) ch).setGravity(Gravity.CENTER_VERTICAL | Gravity.START);
+                            if (clp instanceof LinearLayout.LayoutParams) {
+                                LinearLayout.LayoutParams l2 = (LinearLayout.LayoutParams) clp;
+                                l2.width = 0;
+                                l2.weight = 1f;
+                                l2.topMargin = 0;
+                                l2.setMarginStart((int) dp(c, 12));
+                                ch.setLayoutParams(l2);
+                            }
+                        } else if (clp != null) {
+                            clp.width = icon22;
+                            clp.height = icon22;
+                            if (clp instanceof ViewGroup.MarginLayoutParams) {
+                                ((ViewGroup.MarginLayoutParams) clp).topMargin = 0;
+                                ((ViewGroup.MarginLayoutParams) clp).bottomMargin = 0;
+                            }
+                            ch.setLayoutParams(clp);
                         }
-                    } else if (clp != null) {
-                        clp.width = icon24;
-                        clp.height = icon24;
-                        ch.setLayoutParams(clp);
                     }
                 }
             }
+            ok++;
+        } catch (Throwable t) {
+            L.e("ios: menu opsi", t);
         }
+
         if (!sMenuLogged) {
             sMenuLogged = true;
-            L.i("ios: menu long press dirapihin (opsi=" + (opts instanceof ViewGroup ? ((ViewGroup) opts).getChildCount() : -1) + ")");
+            L.i("ios: menu long press dirapihin (" + ok + "/4 langkah OK)");
         }
+    }
+
+    /** Tombol Clear all lama: nggak kelihatan & nggak bisa diklik, apa pun alpha-nya. */
+    private static void ghost(View b) {
+        b.setAlpha(0f);
+        b.setClickable(false);
+        b.setEnabled(false);
+        if (b instanceof TextView) ((TextView) b).setTextColor(Color.TRANSPARENT);
+        b.setBackground(null);
     }
 
     private static boolean hideOldClear(Context c) {
