@@ -64,6 +64,8 @@ final class StackingRecents {
     private static float sSpacing = DEF_SPACING, sTight = DEF_TIGHT, sPeek = DEF_PEEK;
     private static int sMode = 1;
     private static boolean sRunLogged, sErrLogged;
+    /** Kartu app yang lagi jalan. Alpha-nya diatur Trebuchet (0 selama gesture = live tile). */
+    private static View sRunning;
 
     private StackingRecents() {}
 
@@ -179,6 +181,7 @@ final class StackingRecents {
             if (r instanceof View) running = (View) r;
         } catch (Throwable ignored) {
         }
+        sRunning = running;
 
         float[] dist = new float[n], prog = new float[n], weight = new float[n];
         for (int i = 0; i < n; i++) {
@@ -239,7 +242,7 @@ final class StackingRecents {
                 float scale = 1f - vp * 0.2f;
                 c.setScaleX(scale);
                 c.setScaleY(scale);
-                if (weight[i] > 0.98f) c.setAlpha(1f - 0.2f * vp);
+                if (weight[i] > 0.98f && c != sRunning) c.setAlpha(1f - 0.2f * vp);
                 float z = 100f - rank;
                 XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
                 c.setTranslationZ(z);
@@ -264,7 +267,7 @@ final class StackingRecents {
                 float scale = 1f + 0.04f * p;
                 c.setScaleX(scale);
                 c.setScaleY(scale);
-                if (weight[i] > 0.98f) c.setAlpha(1f - 0.02f * p);
+                if (weight[i] > 0.98f && c != sRunning) c.setAlpha(1f - 0.02f * p);
             }
             XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
             c.setTranslationX(offset);
@@ -316,7 +319,7 @@ final class StackingRecents {
 
             c.setScaleX(scale);
             c.setScaleY(scale);
-            if (weight[i] > 0.98f && c.getAlpha() != 1f) c.setAlpha(1f);
+            if (weight[i] > 0.98f && c != sRunning && c.getAlpha() != 1f) c.setAlpha(1f);
             float z = 100f + 10f * clamp(p, -9f, 9f);   // kanan selalu di atas kiri
             XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
             c.setTranslationZ(z);

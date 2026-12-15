@@ -47,6 +47,8 @@ import de.robv.android.xposed.XposedHelpers;
  *   trebuchetplus_ios_menu      0 = menu long press bawaan (langsung)
  *   trebuchetplus_ios_oldclear  1 = tampilin lagi Clear all lama di ujung (R)
  *   trebuchetplus_ios_hold      lama tahan kartu buat buka menu (ms), default 300 (R)
+ *   trebuchetplus_ios_iconsize  ukuran ikon 0.5..1, default 0.8 (R)
+ *   trebuchetplus_ios_card_y    geser kartu ke bawah (dp), default 24, 0 = tengah (R)
  * Restart launcher: adb shell am force-stop com.android.launcher3
  */
 final class IosRecents {
@@ -62,13 +64,17 @@ final class IosRecents {
     static final String KEY_MENU = "trebuchetplus_ios_menu";
     static final String KEY_OLDCLEAR = "trebuchetplus_ios_oldclear";
     static final String KEY_HOLD = "trebuchetplus_ios_hold";
+    static final String KEY_ICONSIZE = "trebuchetplus_ios_iconsize";
+    static final String KEY_CARD_Y = "trebuchetplus_ios_card_y";
+    static final float DEF_ICONSIZE = 0.8f;
+    static final int DEF_CARD_Y_DP = 24;
     static final int MENU_RADIUS_DP = 14;
     private static final String F_MENU_SHIFT = "tp_ios_menu_shift";
     private static final String F_MENU_BASEX = "tp_ios_menu_basex";
     static final String TMV = "com.android.quickstep.views.TaskMenuView";
     static final String CAB = "com.android.quickstep.views.ClearAllButton";
     private static Class<?> sMenuCls;
-    static final int DEF_RADIUS_DP = 28;
+    static final int DEF_RADIUS_DP = 36;
     static final float DEF_SCRIM = 0.8f;
 
     static final String RV = "com.android.quickstep.views.RecentsView";
@@ -158,14 +164,16 @@ final class IosRecents {
                 android.graphics.Rect r = (android.graphics.Rect) param.args[6];
                 if (c == null || r == null || r.isEmpty() || !on(c)) return;
                 float f = gf(c, KEY_CARD, DEF_CARD);
-                if (f < 0.6f || f >= 1f) return;
+                if (f < 0.6f || f > 1f) f = 1f;
+                int dy = Math.round(dp(c, gi(c, KEY_CARD_Y, DEF_CARD_Y_DP)));
+                if (f == 1f && dy == 0) return;
                 int w0 = r.width(), h0 = r.height();
                 int w = Math.round(w0 * f), hh = Math.round(h0 * f);
-                int left = r.centerX() - w / 2, top = r.centerY() - hh / 2;
+                int left = r.centerX() - w / 2, top = r.centerY() - hh / 2 + dy;
                 r.set(left, top, left + w, top + hh);
                 if (!sCardLogged) {
                     sCardLogged = true;
-                    L.i("ios: ukuran kartu " + w0 + "x" + h0 + " -> " + w + "x" + hh);
+                    L.i("ios: ukuran kartu " + w0 + "x" + h0 + " -> " + w + "x" + hh + ", turun " + dy + "px");
                 }
             }
         });
@@ -452,6 +460,22 @@ final class IosRecents {
         ilp.gravity = Gravity.TOP | Gravity.START;
         ilp.leftMargin = 0;
         ilp.rightMargin = 0;
+        // ukuran ikon: simpen ukuran asli sekali, biar nggak makin kecil tiap dipanggil
+        Object w0o = XposedHelpers.getAdditionalInstanceField(tv, "tp_ios_icon_w0");
+        int w0, h0;
+        if (w0o instanceof Integer) {
+            w0 = (Integer) w0o;
+            h0 = (Integer) XposedHelpers.getAdditionalInstanceField(tv, "tp_ios_icon_h0");
+        } else {
+            w0 = ilp.width;
+            h0 = ilp.height;
+            XposedHelpers.setAdditionalInstanceField(tv, "tp_ios_icon_w0", w0);
+            XposedHelpers.setAdditionalInstanceField(tv, "tp_ios_icon_h0", h0);
+        }
+        float isz = gf(tv.getContext(), KEY_ICONSIZE, DEF_ICONSIZE);
+        if (isz < 0.5f || isz > 1f) isz = 1f;
+        if (w0 > 0) ilp.width = Math.round(w0 * isz);
+        if (h0 > 0) ilp.height = Math.round(h0 * isz);
         icon.setLayoutParams(ilp);
 
         int iconW = ilp.width > 0 ? ilp.width : (int) dp(tv.getContext(), 48);

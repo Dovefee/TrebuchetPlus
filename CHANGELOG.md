@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.4 — 2026-12-15 (fix kedip + tweak tampilan)
+- Fix kartu app kedip selama swipe-up dari app: stacking nge-set alpha kartu yang lagi jalan ke 1 tiap frame,
+  padahal Trebuchet nahan di 0 (live tile). Sekarang alpha kartu itu nggak pernah disentuh.
+- Sudut kartu default 36dp. Ikon 0.8x (`trebuchetplus_ios_iconsize`).
+- Kartu turun 24dp (`trebuchetplus_ios_card_y`).
+
 ## 0.6.3 — 2026-12-15 (menu long press + Clear all lama)
 - Fix menu: v0.6.2 StackOverflow (`IconView#setAlpha` -> setVisibility -> LayoutTransition loop) bikin
   latar/opsi nggak kerapihin. Header sekarang dikecilin pakai ukuran 0 (tanpa setVisibility), tiap langkah try/catch.
