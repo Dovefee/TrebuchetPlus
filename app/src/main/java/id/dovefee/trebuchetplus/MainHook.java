@@ -23,10 +23,19 @@ public class MainHook implements IXposedHookLoadPackage {
             HookProbe probe = new HookProbe(lpparam.classLoader);
             probe.runAll();
             probe.installPassiveHooks();
-            // Fitur nanti dipasang di sini, masing-masing pakai toggle + try/catch sendiri.
+            // Tiap fitur dipasang terpisah: kalau satu gagal, yang lain tetap jalan.
+            install("dt2s", () -> DoubleTapToSleep.install(lpparam.classLoader));
         } catch (Throwable t) {
             // Jangan pernah bikin launcher crash gara-gara module
             L.e("init gagal", t);
+        }
+    }
+
+    private static void install(String name, Runnable r) {
+        try {
+            r.run();
+        } catch (Throwable t) {
+            L.e("fitur " + name + " gagal dipasang", t);
         }
     }
 }

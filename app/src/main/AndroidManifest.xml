@@ -48,5 +48,11 @@
             </intent-filter>
         </service>
 
+        <!-- Terima perintah kunci layar dari proses launcher (double tap to sleep).
+             Explicit broadcast. Risiko kalau dipanggil app lain: cuma layar kekunci (= tekan power). -->
+        <receiver
+            android:name=".LockReceiver"
+            android:exported="true" />
+
     </application>
 </manifest>

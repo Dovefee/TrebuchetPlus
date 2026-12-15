@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.0 — 2026-12-15 (double tap to sleep)
+- `DoubleTapToSleep` (proses launcher): before-hook `WorkspaceTouchListener#onTouch(View,MotionEvent)`,
+  GestureDetector sendiri (long press OFF), nggak consume event -> long press/swipe tetap normal.
+- Cuma aktif kalau launcher di state `NORMAL` (bukan drawer/overview/drag).
+- Lock lewat explicit broadcast ke `LockReceiver` -> `ActionService` (aksesibilitas, dari v0.2.0).
+- Toggle: `settings put global trebuchetplus_dt2s 0` (OFF) / `settings delete global trebuchetplus_dt2s` (ON, default).
+- `MainHook`: tiap fitur dipasang lewat `install()` dengan try/catch sendiri.
+
 ## 0.2.0 — 2026-12-15 (tile Screenshot + Kunci layar)
 - `ActionService` (AccessibilityService, proses app sendiri): `GLOBAL_ACTION_LOCK_SCREEN`,
   `GLOBAL_ACTION_TAKE_SCREENSHOT`. Nggak dengerin event, nggak baca isi layar.

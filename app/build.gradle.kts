@@ -20,8 +20,8 @@ android {
         applicationId = "id.dovefee.trebuchetplus"
         minSdk = 30          // target cuma Trebuchet Android 11 (SDK 30)
         targetSdk = 36
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = 3
+        versionName = "0.3.0"
     }
 
     buildFeatures {
