@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.2.0 — 2026-12-15 (tile Screenshot + Kunci layar)
+- `ActionService` (AccessibilityService, proses app sendiri): `GLOBAL_ACTION_LOCK_SCREEN`,
+  `GLOBAL_ACTION_TAKE_SCREENSHOT`. Nggak dengerin event, nggak baca isi layar.
+- Tile QS `Screenshot` (tutup panel dulu, screenshot setelah 700 ms) dan `Kunci layar`.
+- Kalau aksesibilitas belum aktif: tile nampilin "Aktifin aksesibilitas", tap = buka Settings.
+- `AppLog`: log buat kode di proses app (tanpa XposedBridge).
+- Nggak ada hook launcher baru.
+
 ## 0.1.0 — 2026-12-15 (setup)
 - Project Gradle: AGP 9.5.3, Gradle 9.6.0 (wrapper + checksum), Xposed API legacy 82 (compileOnly),
   package `id.dovefee.trebuchetplus`, scope `com.android.launcher3`, minSdk 30.

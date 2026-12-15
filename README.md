@@ -6,7 +6,7 @@ Device: Redmi 5A (riva), Vector v2.2. Bukan launcher baru, bukan edit APK Trebuc
 ## Roadmap (satu fitur = satu build = satu tag)
 | Versi | Isi |
 |---|---|
-| v0.1.0 | Setup project + log OK/MISS per hook |
+| v0.1.0 ✅ | Setup project + log OK/MISS per hook |
 | v0.2.0 | Tile QS Screenshot + Lock (TileService + AccessibilityService) |
 | v0.3.0 | Double tap to sleep di area kosong home (`WorkspaceTouchListener.onTouch`) |
 | v0.4.0 | Stacking recents (rebuild dari upstream C70246247/AOSPStackingRecent) |
