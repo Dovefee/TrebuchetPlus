@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.5.0 — 2026-12-15 (info RAM/suhu di recents)
+- `RecentsInfo`: TextView di atas baris tombol recents (after `OverviewActionsView#onFinishInflate`).
+  Isi: RAM terpakai/total, suhu baterai, suhu CPU (thermal zone, otomatis; hilang kalau nggak kebaca).
+- Update tiap 2 detik, cuma waktu kelihatan. Log daftar thermal zone sekali.
+- Setting: `trebuchetplus_info` (0=OFF), `trebuchetplus_info_cpu_zone` (N / -1 sembunyiin CPU).
+
 ## 0.4.0 — 2026-12-15 (stacking recents)
 - `StackingRecents`: port dari AOSPStackingRecent A10-A11 v3 Custom (rumus & angka sama, hasil bongkar dex v3).
   Hook: after `RecentsView#updateCurveProperties()` + after `TaskView#resetViewTransforms()`.
