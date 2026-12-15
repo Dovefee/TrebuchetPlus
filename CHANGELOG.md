@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.6.1 — 2026-12-15 (recents ala iOS, perbaikan + layout)
+- Fix Clear all: `RecentsView#dismissAllTasks` ternyata private -> diambil via reflection dari RecentsView.
+- Fix sudut kartu: `TaskCornerRadius#get` ke-inline di ROM (hook nggak pernah kepanggil) ->
+  pindah ke constructor `TaskView$FullscreenDrawParams` (`mCornerRadius`).
+- Kartu lebih kecil 0.85x (`BaseActivityInterface#calculateTaskSizeInternal`), setting `trebuchetplus_ios_card`.
+- Stacking mode iOS (default): kanan nutup 12%, kiri numpuk eksponensial, tanpa smoothing antar frame.
+  Mode v3 tetap ada (`trebuchetplus_stack_mode 0`).
+- Nama app cuma tampil di kartu fokus. Background default 0.8.
+- Info RAM ikut bahasa device (Indonesia / selain itu Inggris).
+
 ## 0.6.0 — 2026-12-15 (recents ala iOS, tahap 1)
 - `IosRecents`: tombol Clear all di samping Screenshot (`RecentsView#dismissAllTasks`), sudut kartu 20dp
   (`TaskCornerRadius#get`), ikon kiri atas + nama app (`TaskView#setOrientationState/setIcon`),

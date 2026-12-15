@@ -44,7 +44,6 @@ final class RecentsInfo {
     static final String KEY_ZONE = "trebuchetplus_info_cpu_zone";
     static final String OAV = "com.android.quickstep.views.OverviewActionsView";
     static final long PERIOD_MS = 2000;
-    private static final Locale ID = new Locale("in", "ID");
 
     private static int sAutoZone = -2;   // -2 = belum dicari, -1 = nggak ketemu
     private static boolean sErrLogged;
@@ -132,6 +131,9 @@ final class RecentsInfo {
 
         Context ctx = tv.getContext();
         StringBuilder sb = new StringBuilder();
+        Locale loc = ctx.getResources().getConfiguration().getLocales().get(0);
+        String lang = loc.getLanguage();
+        boolean indo = "in".equals(lang) || "id".equals(lang);
 
         ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
         if (am != null) {
@@ -139,20 +141,20 @@ final class RecentsInfo {
             am.getMemoryInfo(mi);
             double gb = 1024.0 * 1024 * 1024;
             long freeMb = mi.availMem / (1024L * 1024L);
-            sb.append(String.format(ID, "RAM bebas %d MB / %.1f GB", freeMb, mi.totalMem / gb));
+            sb.append(String.format(loc, indo ? "RAM bebas %d MB / %.1f GB" : "Free RAM %d MB / %.1f GB", freeMb, mi.totalMem / gb));
         }
 
         Intent bat = ctx.registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
         if (bat != null) {
             int t = bat.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, Integer.MIN_VALUE);
-            if (t != Integer.MIN_VALUE) sb.append(String.format(ID, "  ·  Baterai %.0f°C", t / 10f));
+            if (t != Integer.MIN_VALUE) sb.append(String.format(loc, indo ? "  ·  Baterai %.0f°C" : "  ·  Battery %.0f°C", t / 10f));
         }
 
         int zone = Settings.Global.getInt(cr, KEY_ZONE, -2);
         if (zone == -2) zone = autoZone();
         if (zone >= 0) {
             float c = readZone(zone);
-            if (!Float.isNaN(c)) sb.append(String.format(ID, "  ·  CPU %.0f°C", c));
+            if (!Float.isNaN(c)) sb.append(String.format(loc, "  ·  CPU %.0f°C", c));
         }
 
         CharSequence s = sb.toString();

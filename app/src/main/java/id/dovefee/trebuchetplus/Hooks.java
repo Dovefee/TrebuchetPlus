@@ -54,6 +54,24 @@ final class Hooks {
         }
     }
 
+    /** Hook constructor + log OK/MISS. Argumen terakhir harus XC_MethodHook. */
+    static XC_MethodHook.Unhook hookCtor(ClassLoader cl, String clsName, Object... paramsAndCallback) {
+        String id = id(clsName, "<init>", paramsAndCallback, paramsAndCallback.length - 1);
+        Class<?> k = cls(cl, clsName);
+        if (k == null) {
+            L.i("MISS " + id + " (class nggak ada)");
+            return null;
+        }
+        try {
+            XC_MethodHook.Unhook u = XposedHelpers.findAndHookConstructor(k, paramsAndCallback);
+            L.i("OK   " + id);
+            return u;
+        } catch (Throwable t) {
+            L.i("MISS " + id + " (" + t.getClass().getSimpleName() + ")");
+            return null;
+        }
+    }
+
     static String id(String clsName, String method, Object[] params, int count) {
         StringBuilder sb = new StringBuilder(shortName(clsName)).append('#').append(method).append('(');
         for (int i = 0; i < count; i++) {

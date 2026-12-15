@@ -25,10 +25,12 @@ import de.robv.android.xposed.XposedHelpers;
 
 /**
  * Fitur: tampilan recents ala iOS (bagian yang aman di Android 11).
- *   1. Tombol "Clear all" di samping tombol Screenshot (manggil RecentsView#dismissAllTasks bawaan)
- *   2. Sudut kartu lebih bulat (hook TaskCornerRadius#get -> thumbnail, bayangan, transisi ikut)
- *   3. Ikon app pindah ke kiri atas kartu + nama app di sebelahnya
+ *   1. Tombol "Clear all" di samping tombol Screenshot (RecentsView#dismissAllTasks bawaan, private)
+ *   2. Sudut kartu lebih bulat (constructor TaskView$FullscreenDrawParams; TaskCornerRadius#get
+ *      ke-inline di ROM jadi hook-nya nggak pernah kepanggil)
+ *   3. Ikon app pindah ke kiri atas kartu + nama app (cuma kartu fokus yang nampilin nama)
  *   4. Background recents lebih gelap (OverviewState#getOverviewScrimAlpha, bawaan 0.5)
+ *   5. Kartu lebih kecil (BaseActivityInterface#calculateTaskSizeInternal) -> lebih banyak kartu kelihatan
  * Nggak nyentuh scroll/layout/touch RecentsView (biar nggak geter kayak v4).
  *
  * Setting (settings global). (R) = baru kepakai setelah launcher restart:
@@ -36,7 +38,8 @@ import de.robv.android.xposed.XposedHelpers;
  *   trebuchetplus_ios_clearall  0 = tanpa tombol Clear all (R)
  *   trebuchetplus_ios_radius    sudut kartu (dp), default 20, 0 = bawaan (R)
  *   trebuchetplus_ios_label     0 = ikon kayak bawaan, tanpa nama (R)
- *   trebuchetplus_ios_scrim     gelap background 0..1, default 0.65, -1 = bawaan (langsung)
+ *   trebuchetplus_ios_scrim     gelap background 0..1, default 0.8, -1 = bawaan (pas recents dibuka lagi)
+ *   trebuchetplus_ios_card      ukuran kartu 0.6..1, default 0.85, 1 = bawaan (R)
  * Restart launcher: adb shell am force-stop com.android.launcher3
  */
 final class IosRecents {
@@ -46,13 +49,17 @@ final class IosRecents {
     static final String KEY_RADIUS = "trebuchetplus_ios_radius";
     static final String KEY_LABEL = "trebuchetplus_ios_label";
     static final String KEY_SCRIM = "trebuchetplus_ios_scrim";
+    static final String KEY_CARD = "trebuchetplus_ios_card";
+    static final float DEF_CARD = 0.85f;
     static final int DEF_RADIUS_DP = 20;
-    static final float DEF_SCRIM = 0.65f;
+    static final float DEF_SCRIM = 0.8f;
 
     static final String RV = "com.android.quickstep.views.RecentsView";
     static final String TV = "com.android.quickstep.views.TaskView";
     static final String OAV = "com.android.quickstep.views.OverviewActionsView";
-    static final String TCR = "com.android.quickstep.util.TaskCornerRadius";
+    static final String FDP = "com.android.quickstep.views.TaskView$FullscreenDrawParams";
+    static final String BAI = "com.android.quickstep.BaseActivityInterface";
+    static final String DP = "com.android.launcher3.DeviceProfile";
     static final String ROS = "com.android.quickstep.util.RecentsOrientedState";
     static final String OVS = "com.android.launcher3.uioverrides.states.OverviewState";
     static final String LAUNCHER = "com.android.launcher3.Launcher";
@@ -60,14 +67,25 @@ final class IosRecents {
     private static final String F_RV = "tp_ios_rv";
     private static final String F_LABEL = "tp_ios_label";
     private static final String F_LABEL_OK = "tp_ios_label_ok";
+    private static final String F_LABEL_BASE = "tp_ios_label_base";
+    private static final String F_LABEL_FOCUS = "tp_ios_label_focus";
+
+    private static java.lang.reflect.Method sDismissAll;
 
     private static final Map<String, String> sLabels = new HashMap<>();
-    private static boolean sRadiusLogged, sScrimLogged, sPlaceLogged;
+    private static boolean sRadiusLogged, sScrimLogged, sPlaceLogged, sCardLogged;
 
     private IosRecents() {}
 
     static void install(ClassLoader cl) {
-        // 1. Clear all di samping Screenshot
+        // 1. Clear all di samping Screenshot. dismissAllTasks itu PRIVATE di RecentsView,
+        //    jadi harus diambil langsung dari class RecentsView (callMethod nggak nemu).
+        Class<?> rvCls = Hooks.cls(cl, RV);
+        if (rvCls != null) {
+            sDismissAll = XposedHelpers.findMethodExactIfExists(rvCls, "dismissAllTasks", View.class);
+            if (sDismissAll != null) sDismissAll.setAccessible(true);
+            L.i((sDismissAll != null ? "OK   " : "MISS ") + "RecentsView#dismissAllTasks(View) (ios)");
+        }
         Hooks.hook(cl, RV, "onAttachedToWindow", new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
@@ -86,8 +104,8 @@ final class IosRecents {
             }
         });
 
-        // 2. Sudut kartu
-        Hooks.hook(cl, TCR, "get", Context.class, new XC_MethodHook() {
+        // 2. Sudut kartu (dibaca sekali waktu kartu dibikin)
+        Hooks.hookCtor(cl, FDP, Context.class, new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 Context c = (Context) param.args[0];
@@ -95,12 +113,35 @@ final class IosRecents {
                 int dp = gi(c, KEY_RADIUS, DEF_RADIUS_DP);
                 if (dp <= 0) return;
                 float px = dp(c, dp);
-                Object r = param.getResult();
-                float orig = r instanceof Float ? (Float) r : 0f;
-                if (px > orig) param.setResult(px);
+                float orig = XposedHelpers.getFloatField(param.thisObject, "mCornerRadius");
+                if (px > orig) {
+                    XposedHelpers.setFloatField(param.thisObject, "mCornerRadius", px);
+                    XposedHelpers.setFloatField(param.thisObject, "mCurrentDrawnCornerRadius", px);
+                }
                 if (!sRadiusLogged) {
                     sRadiusLogged = true;
                     L.i("ios: sudut kartu " + orig + "px -> " + Math.max(px, orig) + "px");
+                }
+            }
+        });
+
+        // 5. Ukuran kartu
+        Hooks.hook(cl, BAI, "calculateTaskSizeInternal", Context.class, DP, float.class, float.class,
+                float.class, float.class, android.graphics.Rect.class, new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                Context c = (Context) param.args[0];
+                android.graphics.Rect r = (android.graphics.Rect) param.args[6];
+                if (c == null || r == null || r.isEmpty() || !on(c)) return;
+                float f = gf(c, KEY_CARD, DEF_CARD);
+                if (f < 0.6f || f >= 1f) return;
+                int w0 = r.width(), h0 = r.height();
+                int w = Math.round(w0 * f), hh = Math.round(h0 * f);
+                int left = r.centerX() - w / 2, top = r.centerY() - hh / 2;
+                r.set(left, top, left + w, top + hh);
+                if (!sCardLogged) {
+                    sCardLogged = true;
+                    L.i("ios: ukuran kartu " + w0 + "x" + h0 + " -> " + w + "x" + hh);
                 }
             }
         });
@@ -145,8 +186,9 @@ final class IosRecents {
         Hooks.hook(cl, TV, "setIconScaleAndDim", float.class, boolean.class, new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
-                TextView label = label(param.thisObject);
-                if (label != null) label.setAlpha(clamp((Float) param.args[0]));
+                float base = clamp((Float) param.args[0]);
+                XposedHelpers.setAdditionalInstanceField(param.thisObject, F_LABEL_BASE, base);
+                applyLabelAlpha(param.thisObject);
             }
         });
         Hooks.hook(cl, TV, "setFullscreenProgress", float.class, new XC_MethodHook() {
@@ -226,10 +268,17 @@ final class IosRecents {
                 return;
             }
             try {
-                XposedHelpers.callMethod(rv, "dismissAllTasks", v);
-                L.i("ios: Clear all ditap -> dismissAllTasks");
+                if (sDismissAll != null) {
+                    sDismissAll.invoke(rv, v);
+                    L.i("ios: Clear all ditap -> dismissAllTasks");
+                } else {
+                    // cadangan: klik tombol Clear all bawaan di ujung
+                    Object cab = XposedHelpers.getObjectField(rv, "mClearAllButton");
+                    if (cab instanceof View) ((View) cab).performClick();
+                    L.i("ios: Clear all ditap -> tombol bawaan");
+                }
             } catch (Throwable t) {
-                L.e("ios: dismissAllTasks gagal", t);
+                L.e("ios: Clear all gagal", t);
             }
         });
         L.i("ios: tombol Clear all dipasang");
@@ -315,6 +364,22 @@ final class IosRecents {
         }
         Object td = XposedHelpers.getObjectField(task, "titleDescription");
         return td instanceof String ? (String) td : "";
+    }
+
+    /** Dipanggil StackingRecents: 1 = kartu fokus (nama tampil), 0 = kartu samping (nama hilang). */
+    static void setLabelFocus(Object tv, float f) {
+        if (label(tv) == null) return;
+        XposedHelpers.setAdditionalInstanceField(tv, F_LABEL_FOCUS, clamp(f));
+        applyLabelAlpha(tv);
+    }
+
+    private static void applyLabelAlpha(Object tv) {
+        TextView label = label(tv);
+        if (label == null) return;
+        Object b = XposedHelpers.getAdditionalInstanceField(tv, F_LABEL_BASE);
+        Object f = XposedHelpers.getAdditionalInstanceField(tv, F_LABEL_FOCUS);
+        float a = (b instanceof Float ? (Float) b : 1f) * (f instanceof Float ? (Float) f : 1f);
+        if (label.getAlpha() != a) label.setAlpha(a);
     }
 
     private static TextView label(Object tv) {

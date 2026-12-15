@@ -30,12 +30,22 @@ import de.robv.android.xposed.XposedHelpers;
  *   nyalain : adb shell settings delete global trebuchetplus_stack
  *   jarak   : adb shell settings put global trebuchetplus_stack_spacing 4.7   (default v3)
  *   rapet   : adb shell settings put global trebuchetplus_stack_tight 0.72    (default v3)
+ *   mode    : adb shell settings put global trebuchetplus_stack_mode 0   (0 = v3, 1 = iOS, default 1)
+ *   iOS     : adb shell settings put global trebuchetplus_ios_peek 0.36  (lebar tumpukan kiri, x lebar kartu)
+ *
+ * Mode iOS: posisi kartu = fungsi langsung dari posisi scroll (nggak ada smoothing antar frame,
+ * jadi nggak bisa geter). Kanan nutup kartu fokus ~12%, kiri numpuk makin rapet.
+ * Kartu fokus (tengah) offset-nya 0, jadi transisi swipe-up dari app tetap mulus.
  */
 final class StackingRecents {
 
     static final String KEY_ON = "trebuchetplus_stack";
     static final String KEY_SPACING = "trebuchetplus_stack_spacing";
     static final String KEY_TIGHT = "trebuchetplus_stack_tight";
+    static final String KEY_MODE = "trebuchetplus_stack_mode";
+    static final String KEY_PEEK = "trebuchetplus_ios_peek";
+    static final float DEF_PEEK = 0.36f;
+    static final float RIGHT_GAP = 0.875f;   // kartu kanan mulai di 87.5% lebar kartu fokus
     static final float DEF_SPACING = 4.7f;
     static final float DEF_TIGHT = 0.72f;
 
@@ -51,7 +61,8 @@ final class StackingRecents {
 
     private static long sCfgAt;
     private static boolean sOn = true;
-    private static float sSpacing = DEF_SPACING, sTight = DEF_TIGHT;
+    private static float sSpacing = DEF_SPACING, sTight = DEF_TIGHT, sPeek = DEF_PEEK;
+    private static int sMode = 1;
     private static boolean sRunLogged, sErrLogged;
 
     private StackingRecents() {}
@@ -113,9 +124,15 @@ final class StackingRecents {
         boolean on = Settings.Global.getInt(cr, KEY_ON, 1) != 0;
         float sp = Settings.Global.getFloat(cr, KEY_SPACING, DEF_SPACING);
         float ti = Settings.Global.getFloat(cr, KEY_TIGHT, DEF_TIGHT);
-        if (on != sOn || sp != sSpacing || ti != sTight || !sRunLogged) {
-            L.i("stack: " + (on ? "ON" : "OFF") + " spacing=" + sp + " tight=" + ti);
+        int mode = Settings.Global.getInt(cr, KEY_MODE, 1);
+        float pk = Settings.Global.getFloat(cr, KEY_PEEK, DEF_PEEK);
+        if (pk < 0.1f || pk > 0.8f) pk = DEF_PEEK;
+        if (on != sOn || sp != sSpacing || ti != sTight || mode != sMode || pk != sPeek || !sRunLogged) {
+            L.i("stack: " + (on ? "ON" : "OFF") + " mode=" + (mode == 0 ? "v3" : "ios")
+                    + " spacing=" + sp + " tight=" + ti + " peek=" + pk);
         }
+        sMode = mode;
+        sPeek = pk;
         sOn = on;
         sSpacing = sp;
         sTight = ti;
@@ -163,9 +180,15 @@ final class StackingRecents {
             weight[i] = (c.getVisibility() == View.VISIBLE && c.getAlpha() >= 0.05f) ? 1f - prog[i] : 0f;
         }
 
+        if (sMode != 0) {
+            applyIos(cards, dist, prog, weight, step);
+            return;
+        }
+
         for (int i = 0; i < n; i++) {
             View c = cards.get(i);
             float d = dist[i];
+            IosRecents.setLabelFocus(c, 1f);
 
             if (weight[i] <= 0f && (c.getVisibility() != View.VISIBLE || c.getAlpha() < 0.01f)) {
                 XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, 0f);
@@ -228,6 +251,61 @@ final class StackingRecents {
             }
             XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
             c.setTranslationX(offset);
+        }
+    }
+
+    /** Mode iOS. Semua posisi dihitung ulang dari scroll tiap frame (tanpa lerp). */
+    private static void applyIos(List<View> cards, float[] dist, float[] prog, float[] weight, float step) {
+        int n = cards.size();
+        float peek = sPeek;
+        for (int i = 0; i < n; i++) {
+            View c = cards.get(i);
+            float d = dist[i];
+            if (weight[i] <= 0f && (c.getVisibility() != View.VISIBLE || c.getAlpha() < 0.01f)) {
+                XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, 0f);
+                XposedHelpers.setAdditionalInstanceField(c, F_Z, 0f);
+                continue;
+            }
+            float w = c.getWidth();
+            if (w <= 0f || step <= 0f) continue;
+
+            // "pull": kalau kartu di antara lagi di-swipe buat ditutup, kartu ini ikut geser ngisi
+            float vd;
+            if (d <= 0f) {
+                float pull = 0f;
+                for (int j = 0; j < n; j++) {
+                    if (j != i && dist[j] > d && dist[j] < 60f && prog[j] > pull) pull = prog[j];
+                }
+                vd = Math.min(0f, d + pull * step);
+            } else {
+                float pull = 0f;
+                for (int j = 0; j < n; j++) {
+                    if (j != i && dist[j] < d && dist[j] >= -40f && prog[j] > pull) pull = prog[j];
+                }
+                vd = Math.max(0f, d - pull * step);
+            }
+
+            float p = vd / step;      // 0 = kartu fokus, 1 = satu kartu ke kanan, -1 = ke kiri
+            float target, scale;
+            if (p >= 0f) {
+                target = p * RIGHT_GAP * w;
+                scale = 1f;
+            } else {
+                float q = -p;
+                target = -w * peek * (1f - (float) Math.exp(-1.1f * q));
+                scale = 1f - 0.04f * Math.min(q, 4f);
+            }
+            float offset = target - d;
+
+            c.setScaleX(scale);
+            c.setScaleY(scale);
+            if (weight[i] > 0.98f && c.getAlpha() != 1f) c.setAlpha(1f);
+            float z = 100f + 10f * clamp(p, -9f, 9f);   // kanan selalu di atas kiri
+            XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
+            c.setTranslationZ(z);
+            XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
+            c.setTranslationX(offset);
+            IosRecents.setLabelFocus(c, 1f - Math.abs(p) * 2f);
         }
     }
 
