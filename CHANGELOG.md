@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.7 — 2026-12-15 (fix kedip: cara cadangan)
+- v0.6.6 (urutan gambar sendiri) nggak ngefek ke kedip -> penyebab bukan urutan gambar.
+- Selama swipe-up dari app ditahan (live tile), tumpukan iOS nggak nyentuh kartu (layout bawaan Trebuchet);
+  pas jari lepas, tumpukan masuk halus 250ms. `trebuchetplus_stack_live 1` = perilaku lama.
+- Debug `trebuchetplus_stack_dbg 1`: log siapa yang manggil setTranslationX/setScaleX kartu selama gesture.
+
 ## 0.6.6 — 2026-12-15 (fix tumpukan kiri ketuker)
 - Log v0.6.5 buktiin titik tengah udah bener (centerScroll ≈ centerRun) -> penyebab bukan itu.
 - Urutan tumpukan sekarang diatur lewat `ViewGroup#getChildDrawingOrder` (filter RecentsView),

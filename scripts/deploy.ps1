@@ -17,7 +17,7 @@ $PSNativeCommandUseErrorActionPreference = $false
 adb.exe logcat -c 2>$null
 if ($LASTEXITCODE -ne 0) { Start-Sleep -Seconds 1; adb.exe logcat -c 2>$null }
 if ($LASTEXITCODE -ne 0) { Write-Host 'logcat -c gagal (aman, log lama bisa ikut kelihatan)' -ForegroundColor Yellow }
-adb.exe shell am force-stop com.android.launcher3
+Start-Sleep -Seconds 3; adb.exe shell am force-stop com.android.launcher3
 adb.exe shell am start -a android.intent.action.MAIN -c android.intent.category.HOME | Out-Null
 Write-Host '--- log TrebuchetPlus (Ctrl+C buat berhenti) ---'
 adb.exe logcat -s TrebuchetPlus:V
