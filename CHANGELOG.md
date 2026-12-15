@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.0 — 2026-12-15 (stacking recents)
+- `StackingRecents`: port dari AOSPStackingRecent A10-A11 v3 Custom (rumus & angka sama, hasil bongkar dex v3).
+  Hook: after `RecentsView#updateCurveProperties()` + after `TaskView#resetViewTransforms()`.
+- Hook v3 yang nggak kepasang di A11 (getPageSpacing/onMeasure di RecentsView, getTaskViewAt(float,float))
+  nggak dibawa. Nggak nge-hook computeScroll/onLayout/touch (hindari geter kayak v4).
+- Setting via `settings global`: `trebuchetplus_stack` (0=OFF), `trebuchetplus_stack_spacing` (4.7),
+  `trebuchetplus_stack_tight` (0.72). Dibaca ulang tiap ~1 detik.
+- Gantiin module AOSPStackingRecent (harus di-uninstall).
+
 ## 0.3.0 — 2026-12-15 (double tap to sleep)
 - `DoubleTapToSleep` (proses launcher): before-hook `WorkspaceTouchListener#onTouch(View,MotionEvent)`,
   GestureDetector sendiri (long press OFF), nggak consume event -> long press/swipe tetap normal.

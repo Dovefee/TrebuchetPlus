@@ -4,16 +4,20 @@
 param([switch]$NoBuild)
 
 $ErrorActionPreference = 'Stop'
-$PSNativeCommandUseErrorActionPreference = $true   # stop kalau gradlew/adb gagal
+$PSNativeCommandUseErrorActionPreference = $true   # stop kalau build/install gagal
 Set-Location (Split-Path $PSScriptRoot -Parent)
 
 if (-not $NoBuild) { .\gradlew.bat assembleDebug }
 
 $apk = 'app\build\outputs\apk\debug\app-debug.apk'
 adb.exe install -r $apk
-adb.exe logcat -c
+
+# Dari sini ke bawah nggak fatal: kalau gagal, script tetap lanjut
+$PSNativeCommandUseErrorActionPreference = $false
+adb.exe logcat -c 2>$null
+if ($LASTEXITCODE -ne 0) { Start-Sleep -Seconds 1; adb.exe logcat -c 2>$null }
+if ($LASTEXITCODE -ne 0) { Write-Host 'logcat -c gagal (aman, log lama bisa ikut kelihatan)' -ForegroundColor Yellow }
 adb.exe shell am force-stop com.android.launcher3
 adb.exe shell am start -a android.intent.action.MAIN -c android.intent.category.HOME | Out-Null
 Write-Host '--- log TrebuchetPlus (Ctrl+C buat berhenti) ---'
-$PSNativeCommandUseErrorActionPreference = $false
 adb.exe logcat -s TrebuchetPlus:V

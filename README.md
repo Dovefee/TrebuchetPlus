@@ -8,7 +8,7 @@ Device: Redmi 5A (riva), Vector v2.2. Bukan launcher baru, bukan edit APK Trebuc
 |---|---|
 | v0.1.0 ✅ | Setup project + log OK/MISS per hook |
 | v0.2.0 ✅ | Tile QS Screenshot + Lock (TileService + AccessibilityService) |
-| v0.3.0 | Double tap to sleep di area kosong home (`WorkspaceTouchListener.onTouch`) |
+| v0.3.0 ✅ | Double tap to sleep di area kosong home (`WorkspaceTouchListener.onTouch`) |
 | v0.4.0 | Stacking recents (rebuild dari upstream C70246247/AOSPStackingRecent) |
 | v0.5.0 | Info RAM/suhu di recents |
 | opsional | Ukuran ikon/label; screenshot 3 jari (hook framework, default OFF) |
@@ -36,3 +36,7 @@ Sekali aja di awal: Vector → Modules → TrebuchetPlus → ON → centang `com
 - Toggle per fitur. Satu fitur satu build; commit + tag tiap stabil.
 - Uninstall mod stacking lama sebelum tes fitur stacking.
 - Keystore + password di luar repo, ada backup.
+
+## Kredit
+Stacking recents diturunin dari [C70246247/AOSPStackingRecent](https://github.com/C70246247/AOSPStackingRecent) (BuildSession),
+lewat port Android 10–11 buatan sendiri (v3 Custom). Upstream nggak nyantumin file lisensi, jadi repo ini tetap private.
