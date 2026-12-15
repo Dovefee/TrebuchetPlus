@@ -7,7 +7,6 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import java.lang.reflect.Method;
-import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -33,14 +32,6 @@ import de.robv.android.xposed.XposedHelpers;
  *   rapet   : adb shell settings put global trebuchetplus_stack_tight 0.72    (default v3)
  *   mode    : adb shell settings put global trebuchetplus_stack_mode 0   (0 = v3, 1 = iOS, default 1)
  *   iOS     : adb shell settings put global trebuchetplus_ios_peek 0.36  (lebar tumpukan kiri, x lebar kartu)
- *   gesture : adb shell settings put global trebuchetplus_stack_live 0   (0 = layout bawaan selama
- *             swipe-up ditahan lalu transisi 250ms; default 1 = tumpukan iOS juga selama gesture)
- *
- * PENTING (v0.6.8): posisi X kartu = mTaskOffsetTranslationX + mFillDismissGapTranslationX + offset kita.
- * Trebuchet nulis setTranslationX lewat TaskView#applyTranslationX tiap frame animasi gesture, jadi
- * offset kita WAJIB ditambahin di hook after applyTranslationX, jangan setTranslationX langsung
- * (dulu dua-duanya saling timpa -> kartu kedip/ketuker).
- *   debug   : adb shell settings put global trebuchetplus_stack_dbg 1    (log siapa yang ngubah posisi kartu)
  *
  * Mode iOS: posisi kartu = fungsi langsung dari posisi scroll (nggak ada smoothing antar frame,
  * jadi nggak bisa geter). Kanan nutup kartu fokus ~12%, kiri numpuk makin rapet.
@@ -75,19 +66,6 @@ final class StackingRecents {
     private static boolean sRunLogged, sErrLogged;
     /** Kartu app yang lagi jalan. Alpha-nya diatur Trebuchet (0 selama gesture = live tile). */
     private static View sRunning;
-    private static long sDbgAt;
-    private static int sDbgLeft;
-    private static final String F_ORDER = "tp_stack_order";
-    static final String KEY_LIVE = "trebuchetplus_stack_live";
-    static final String KEY_DBG = "trebuchetplus_stack_dbg";
-    static final long BLEND_MS = 250;
-    private static int sLiveMode;
-    private static boolean sDbg, sLiveNow, sInApply, sWasLive, sLiveLogged;
-    private static long sLiveEndAt, sDbgAt2;
-    private static final String F_ORDER_ON = "tp_stack_order_on";
-    private static Class<?> sRvCls;
-    private static Method sApplyTx;
-    private static boolean sOrderLogged;
 
     private StackingRecents() {}
 
@@ -99,20 +77,6 @@ final class StackingRecents {
             L.i("MISS stack: class RecentsView/TaskView/PagedOrientationHandler nggak lengkap");
             return;
         }
-        sRvCls = rv;
-        // Urutan gambar kartu diatur sendiri. translationZ ternyata nggak bisa diandelin: kalau Z
-        // kartu sempet 0 (reset), Android gambar sesuai index anak -> kartu kiri jauh nongol di depan.
-        Hooks.hook(cl, "android.view.ViewGroup", "getChildDrawingOrder", int.class, int.class, new XC_MethodHook() {
-            @Override
-            protected void beforeHookedMethod(MethodHookParam param) {
-                if (!sRvCls.isInstance(param.thisObject)) return;
-                Object o = XposedHelpers.getAdditionalInstanceField(param.thisObject, F_ORDER);
-                if (!(o instanceof int[])) return;
-                int[] order = (int[]) o;
-                int count = (Integer) param.args[0], pos = (Integer) param.args[1];
-                if (order.length == count && pos >= 0 && pos < count) param.setResult(order[pos]);
-            }
-        });
         sGetHandler = method(rv, "getPagedOrientationHandler");
         sPrimaryScroll = method(oh, "getPrimaryScroll", View.class);
         sMeasuredSize = method(oh, "getMeasuredSize", View.class);
@@ -125,12 +89,7 @@ final class StackingRecents {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 try {
-                    sInApply = true;
-                    try {
-                        apply((ViewGroup) param.thisObject);
-                    } finally {
-                        sInApply = false;
-                    }
+                    apply((ViewGroup) param.thisObject);
                 } catch (Throwable t) {
                     if (!sErrLogged) {
                         sErrLogged = true;
@@ -147,68 +106,10 @@ final class StackingRecents {
                 View child = (View) param.thisObject;
                 Object z = XposedHelpers.getAdditionalInstanceField(child, F_Z);
                 Object off = XposedHelpers.getAdditionalInstanceField(child, F_OFFSET);
-                if (off instanceof Float) setOffset(child, (Float) off);
+                if (z instanceof Float) child.setTranslationZ((Float) z);
+                if (off instanceof Float) child.setTranslationX((Float) off);
             }
         });
-        // Trebuchet: applyTranslationX() = setTranslationX(taskOffset + fillDismissGap). Offset kita ditambah di sini.
-        sApplyTx = XposedHelpers.findMethodExactIfExists(sTaskView, "applyTranslationX");
-        if (sApplyTx != null) sApplyTx.setAccessible(true);
-        Hooks.hook(cl, TV, "applyTranslationX", new XC_MethodHook() {
-            @Override
-            protected void afterHookedMethod(MethodHookParam param) {
-                if (!sOn) return;
-                View c = (View) param.thisObject;
-                Object off = XposedHelpers.getAdditionalInstanceField(c, F_OFFSET);
-                if (off instanceof Float && (Float) off != 0f) {
-                    sInApply = true;
-                    try {
-                        c.setTranslationX(c.getTranslationX() + (Float) off);
-                    } finally {
-                        sInApply = false;
-                    }
-                }
-            }
-        });
-        installDebug(cl);
-    }
-
-    /** Simpen offset kita, lalu suruh Trebuchet ngitung ulang X (base dia + offset kita lewat hook). */
-    private static void setOffset(View c, float offset) {
-        XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
-        if (sApplyTx != null) {
-            try {
-                sApplyTx.invoke(c);
-                return;
-            } catch (Throwable ignored) {
-            }
-        }
-        c.setTranslationX(offset);   // cadangan kalau applyTranslationX nggak ada
-    }
-
-    /** Debug: siapa (selain kita) yang ngubah posisi/skala kartu selama swipe-up ditahan. */
-    static void installDebug(ClassLoader cl) {
-        XC_MethodHook dbg = new XC_MethodHook() {
-            @Override
-            protected void beforeHookedMethod(MethodHookParam param) {
-                if (!sDbg || !sLiveNow || sInApply) return;
-                if (sTaskView == null || !sTaskView.isInstance(param.thisObject)) return;
-                long now = SystemClock.uptimeMillis();
-                if (now - sDbgAt2 < 300) return;
-                sDbgAt2 = now;
-                StringBuilder sb = new StringBuilder();
-                int k = 0;
-                for (StackTraceElement e : new Throwable().getStackTrace()) {
-                    String cn = e.getClassName();
-                    if (!cn.startsWith("com.android.")) continue;
-                    if (k++ > 0) sb.append(" <- ");
-                    sb.append(Hooks.shortName(cn)).append('.').append(e.getMethodName());
-                    if (k >= 4) break;
-                }
-                L.i("stack dbg2: " + param.method.getName() + "(" + param.args[0] + ") oleh " + sb);
-            }
-        };
-        Hooks.hook(cl, "android.view.View", "setTranslationX", float.class, dbg);
-        Hooks.hook(cl, "android.view.View", "setScaleX", float.class, dbg);
     }
 
     private static Method method(Class<?> k, String name, Object... params) {
@@ -233,8 +134,6 @@ final class StackingRecents {
                     + " spacing=" + sp + " tight=" + ti + " peek=" + pk);
         }
         sMode = mode;
-        sLiveMode = Settings.Global.getInt(cr, KEY_LIVE, 1);
-        sDbg = Settings.Global.getInt(cr, KEY_DBG, 0) != 0;
         sPeek = pk;
         sOn = on;
         sSpacing = sp;
@@ -284,29 +183,6 @@ final class StackingRecents {
         }
         sRunning = running;
 
-        // Selama swipe-up dari app (live tile), scroll RecentsView belum tentu udah di halaman app
-        // yang jalan, jadi titik tengah dari scroll bisa nunjuk kartu lain -> urutan tumpukan kiri
-        // bolak-balik (kedip). Selama itu, titik tengah diambil dari kartu app yang lagi jalan.
-        if (running != null && running.getParent() == rv) {
-            float runCenter = running.getLeft() + running.getWidth() / 2f;
-            boolean live = running.getAlpha() < 0.99f;
-            int runIdx = cards.indexOf(running);
-            if (live || (scroll == 0 && runIdx > 0)) {
-                if (false && live && sDbgLeft > 0) {
-                    long now = SystemClock.uptimeMillis();
-                    if (now - sDbgAt > 250) {
-                        sDbgAt = now;
-                        sDbgLeft--;
-                        L.i("stack dbg: live scroll=" + scroll + " centerScroll=" + Math.round(center)
-                                + " centerRun=" + Math.round(runCenter) + " runIdx=" + runIdx + "/" + n);
-                    }
-                }
-                center = runCenter;
-            } else {
-                sDbgLeft = 12;   // gesture berikutnya boleh nge-log lagi (maks 12 baris)
-            }
-        }
-
         float[] dist = new float[n], prog = new float[n], weight = new float[n];
         for (int i = 0; i < n; i++) {
             View c = cards.get(i);
@@ -325,15 +201,7 @@ final class StackingRecents {
         }
 
         if (sMode != 0) {
-            boolean liveNow = running != null && running.getParent() == rv && running.getAlpha() < 0.99f;
-            sLiveNow = liveNow;
-            float g = blend(rv, liveNow, cards);
-            if (g <= 0f) {
-                applyDrawOrder(rv);
-                return;
-            }
-            applyIos(cards, dist, prog, weight, step, g);
-            applyDrawOrder(rv);
+            applyIos(cards, dist, prog, weight, step);
             return;
         }
 
@@ -377,7 +245,7 @@ final class StackingRecents {
                 if (weight[i] > 0.98f && c != sRunning) c.setAlpha(1f - 0.2f * vp);
                 float z = 100f - rank;
                 XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
-                // urutan tumpukan diatur lewat getChildDrawingOrder, bukan translationZ
+                c.setTranslationZ(z);
             } else {
                 // kanan: nempel ke kartu tengah, numpuk di atas
                 float pull = 0f;
@@ -389,7 +257,7 @@ final class StackingRecents {
                 float avd = Math.abs(vd);
                 float z = (i == n - 1) ? 200f : 150f - i;
                 XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
-                // urutan tumpukan diatur lewat getChildDrawingOrder, bukan translationZ
+                c.setTranslationZ(z);
                 float peekR = clamp(35f * spacing, size * 0.08f, size * 0.25f);
                 float decay = Math.min(1f, avd / (size * 0.8f));
                 float pos = Math.max(0f, vd - peekR * decay);
@@ -401,85 +269,13 @@ final class StackingRecents {
                 c.setScaleY(scale);
                 if (weight[i] > 0.98f && c != sRunning) c.setAlpha(1f - 0.02f * p);
             }
-            setOffset(c, offset);
-        }
-        applyDrawOrder(rv);
-    }
-
-    /**
-     * Susun urutan gambar: kunci = nilai z hitungan kita (makin gede makin depan).
-     * Anak yang bukan kartu digambar paling belakang. Sort stabil, jadi z sama = urutan index.
-     */
-    private static void applyDrawOrder(ViewGroup rv) {
-        int cc = rv.getChildCount();
-        Integer[] idx = new Integer[cc];
-        final float[] key = new float[cc];
-        for (int i = 0; i < cc; i++) {
-            idx[i] = i;
-            View ch = rv.getChildAt(i);
-            Object z = ch != null && sTaskView.isInstance(ch) ? XposedHelpers.getAdditionalInstanceField(ch, F_Z) : null;
-            key[i] = z instanceof Float ? (Float) z : -1000f;
-        }
-        Arrays.sort(idx, (a, b) -> Float.compare(key[a], key[b]));
-        int[] order = new int[cc];
-        for (int i = 0; i < cc; i++) order[i] = idx[i];
-        XposedHelpers.setAdditionalInstanceField(rv, F_ORDER, order);
-        if (!Boolean.TRUE.equals(XposedHelpers.getAdditionalInstanceField(rv, F_ORDER_ON))) {
-            XposedHelpers.callMethod(rv, "setChildrenDrawingOrderEnabled", true);
-            XposedHelpers.setAdditionalInstanceField(rv, F_ORDER_ON, true);
-            if (!sOrderLogged) {
-                sOrderLogged = true;
-                L.i("stack: urutan gambar kartu diatur sendiri (anak=" + cc + ")");
-            }
+            XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
+            c.setTranslationX(offset);
         }
     }
 
     /** Mode iOS. Semua posisi dihitung ulang dari scroll tiap frame (tanpa lerp). */
-    /**
-     * Selama swipe-up dari app ditahan (live tile), tumpukan iOS dimatiin: posisi kartu diserahin ke
-     * Trebuchet, jadi nggak ada yang rebutan. Begitu jari lepas, tumpukan masuk halus dalam 250ms.
-     * Return 0 = jangan sentuh kartu, 1 = tumpukan penuh.
-     */
-    private static float blend(ViewGroup rv, boolean live, List<View> cards) {
-        if (sLiveMode != 0) return 1f;
-        long now = SystemClock.uptimeMillis();
-        if (live) {
-            if (!sWasLive) {
-                sWasLive = true;
-                for (View c : cards) {
-                    setOffset(c, 0f);
-                    c.setScaleX(1f);
-                    c.setScaleY(1f);
-                    IosRecents.setLabelFocus(c, 1f);
-                }
-                if (!sLiveLogged) {
-                    sLiveLogged = true;
-                    L.i("stack: gesture ditahan -> layout bawaan, transisi " + BLEND_MS + "ms pas jari lepas");
-                }
-            }
-            return 0f;
-        }
-        if (sWasLive) {
-            sWasLive = false;
-            sLiveEndAt = now;
-        }
-        if (sLiveEndAt == 0) return 1f;
-        float t = (now - sLiveEndAt) / (float) BLEND_MS;
-        if (t >= 1f) {
-            sLiveEndAt = 0;
-            return 1f;
-        }
-        rv.postOnAnimation(() -> {
-            try {
-                XposedHelpers.callMethod(rv, "updateCurveProperties");
-            } catch (Throwable ignored) {
-            }
-        });
-        float u = 1f - (1f - t) * (1f - t);
-        return Math.max(0.01f, u);
-    }
-
-    private static void applyIos(List<View> cards, float[] dist, float[] prog, float[] weight, float step, float g) {
+    private static void applyIos(List<View> cards, float[] dist, float[] prog, float[] weight, float step) {
         int n = cards.size();
         float peek = sPeek;
         for (int i = 0; i < n; i++) {
@@ -519,47 +315,32 @@ final class StackingRecents {
                 target = -w * peek * (1f - (float) Math.exp(-1.1f * q));
                 scale = 1f - 0.04f * Math.min(q, 4f);
             }
-            float offset = (target - d) * g;
-            scale = 1f + (scale - 1f) * g;
+            float offset = target - d;
 
             c.setScaleX(scale);
             c.setScaleY(scale);
             if (weight[i] > 0.98f && c != sRunning && c.getAlpha() != 1f) c.setAlpha(1f);
             float z = 100f + 10f * clamp(p, -9f, 9f);   // kanan selalu di atas kiri
             XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
-            // urutan tumpukan diatur lewat getChildDrawingOrder, bukan translationZ
-            setOffset(c, offset);
-            IosRecents.setLabelFocus(c, 1f + ((1f - Math.abs(p) * 2f) - 1f) * g);
+            c.setTranslationZ(z);
+            XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
+            c.setTranslationX(offset);
+            IosRecents.setLabelFocus(c, 1f - Math.abs(p) * 2f);
         }
     }
 
     /** Dipanggil kalau fitur dimatiin pas recents lagi kebuka: balikin posisi kartu. */
     private static void undo(ViewGroup rv) {
-        if (XposedHelpers.getAdditionalInstanceField(rv, F_ORDER) != null) {
-            XposedHelpers.removeAdditionalInstanceField(rv, F_ORDER);
-            XposedHelpers.removeAdditionalInstanceField(rv, F_ORDER_ON);
-            try {
-                XposedHelpers.callMethod(rv, "setChildrenDrawingOrderEnabled", false);
-            } catch (Throwable ignored) {
-            }
-        }
         for (int i = 0; i < rv.getChildCount(); i++) {
             View c = rv.getChildAt(i);
             if (c == null || !sTaskView.isInstance(c)) continue;
             Object off = XposedHelpers.getAdditionalInstanceField(c, F_OFFSET);
+            if (off instanceof Float && (Float) off != 0f) {
+                c.setTranslationX(0f);
+                c.setTranslationZ(0f);
+            }
             XposedHelpers.removeAdditionalInstanceField(c, F_OFFSET);
             XposedHelpers.removeAdditionalInstanceField(c, F_Z);
-            if (off instanceof Float && (Float) off != 0f) {
-                if (sApplyTx != null) {
-                    try {
-                        sApplyTx.invoke(c);
-                    } catch (Throwable ignored) {
-                        c.setTranslationX(0f);
-                    }
-                } else {
-                    c.setTranslationX(0f);
-                }
-            }
         }
     }
 
