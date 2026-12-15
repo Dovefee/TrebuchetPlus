@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.6.6 — 2026-12-15 (fix tumpukan kiri ketuker)
+- Log v0.6.5 buktiin titik tengah udah bener (centerScroll ≈ centerRun) -> penyebab bukan itu.
+- Urutan tumpukan sekarang diatur lewat `ViewGroup#getChildDrawingOrder` (filter RecentsView),
+  bukan translationZ. Kalau Z kartu sempet 0, Android gambar sesuai index -> kartu kiri jauh nongol di depan.
+- Log dbg dimatiin. Label log menu dibenerin (4 langkah, bukan 5).
+
 ## 0.6.5 — 2026-12-15 (fix kedip tumpukan kiri + menu ngepas)
 - Fix tumpukan kiri bolak-balik (Phone/Messaging tukeran) selama swipe-up dari app: titik tengah diambil
   dari kartu app yang jalan selama live tile, bukan dari scroll. Log `stack dbg` maks 12 baris per gesture.

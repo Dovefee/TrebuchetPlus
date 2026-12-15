@@ -648,7 +648,7 @@ final class IosRecents {
 
         if (!sMenuLogged) {
             sMenuLogged = true;
-            L.i("ios: menu long press dirapihin (" + ok + "/5 langkah OK)");
+            L.i("ios: menu long press dirapihin (" + ok + "/4 langkah OK)");
         }
     }
 

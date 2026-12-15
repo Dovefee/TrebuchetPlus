@@ -7,6 +7,7 @@ import android.view.View;
 import android.view.ViewGroup;
 
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -68,6 +69,10 @@ final class StackingRecents {
     private static View sRunning;
     private static long sDbgAt;
     private static int sDbgLeft;
+    private static final String F_ORDER = "tp_stack_order";
+    private static final String F_ORDER_ON = "tp_stack_order_on";
+    private static Class<?> sRvCls;
+    private static boolean sOrderLogged;
 
     private StackingRecents() {}
 
@@ -79,6 +84,20 @@ final class StackingRecents {
             L.i("MISS stack: class RecentsView/TaskView/PagedOrientationHandler nggak lengkap");
             return;
         }
+        sRvCls = rv;
+        // Urutan gambar kartu diatur sendiri. translationZ ternyata nggak bisa diandelin: kalau Z
+        // kartu sempet 0 (reset), Android gambar sesuai index anak -> kartu kiri jauh nongol di depan.
+        Hooks.hook(cl, "android.view.ViewGroup", "getChildDrawingOrder", int.class, int.class, new XC_MethodHook() {
+            @Override
+            protected void beforeHookedMethod(MethodHookParam param) {
+                if (!sRvCls.isInstance(param.thisObject)) return;
+                Object o = XposedHelpers.getAdditionalInstanceField(param.thisObject, F_ORDER);
+                if (!(o instanceof int[])) return;
+                int[] order = (int[]) o;
+                int count = (Integer) param.args[0], pos = (Integer) param.args[1];
+                if (order.length == count && pos >= 0 && pos < count) param.setResult(order[pos]);
+            }
+        });
         sGetHandler = method(rv, "getPagedOrientationHandler");
         sPrimaryScroll = method(oh, "getPrimaryScroll", View.class);
         sMeasuredSize = method(oh, "getMeasuredSize", View.class);
@@ -108,7 +127,6 @@ final class StackingRecents {
                 View child = (View) param.thisObject;
                 Object z = XposedHelpers.getAdditionalInstanceField(child, F_Z);
                 Object off = XposedHelpers.getAdditionalInstanceField(child, F_OFFSET);
-                if (z instanceof Float) child.setTranslationZ((Float) z);
                 if (off instanceof Float) child.setTranslationX((Float) off);
             }
         });
@@ -193,7 +211,7 @@ final class StackingRecents {
             boolean live = running.getAlpha() < 0.99f;
             int runIdx = cards.indexOf(running);
             if (live || (scroll == 0 && runIdx > 0)) {
-                if (live && sDbgLeft > 0) {
+                if (false && live && sDbgLeft > 0) {
                     long now = SystemClock.uptimeMillis();
                     if (now - sDbgAt > 250) {
                         sDbgAt = now;
@@ -227,6 +245,7 @@ final class StackingRecents {
 
         if (sMode != 0) {
             applyIos(cards, dist, prog, weight, step);
+            applyDrawOrder(rv);
             return;
         }
 
@@ -270,7 +289,7 @@ final class StackingRecents {
                 if (weight[i] > 0.98f && c != sRunning) c.setAlpha(1f - 0.2f * vp);
                 float z = 100f - rank;
                 XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
-                c.setTranslationZ(z);
+                // urutan tumpukan diatur lewat getChildDrawingOrder, bukan translationZ
             } else {
                 // kanan: nempel ke kartu tengah, numpuk di atas
                 float pull = 0f;
@@ -282,7 +301,7 @@ final class StackingRecents {
                 float avd = Math.abs(vd);
                 float z = (i == n - 1) ? 200f : 150f - i;
                 XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
-                c.setTranslationZ(z);
+                // urutan tumpukan diatur lewat getChildDrawingOrder, bukan translationZ
                 float peekR = clamp(35f * spacing, size * 0.08f, size * 0.25f);
                 float decay = Math.min(1f, avd / (size * 0.8f));
                 float pos = Math.max(0f, vd - peekR * decay);
@@ -296,6 +315,35 @@ final class StackingRecents {
             }
             XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
             c.setTranslationX(offset);
+        }
+        applyDrawOrder(rv);
+    }
+
+    /**
+     * Susun urutan gambar: kunci = nilai z hitungan kita (makin gede makin depan).
+     * Anak yang bukan kartu digambar paling belakang. Sort stabil, jadi z sama = urutan index.
+     */
+    private static void applyDrawOrder(ViewGroup rv) {
+        int cc = rv.getChildCount();
+        Integer[] idx = new Integer[cc];
+        final float[] key = new float[cc];
+        for (int i = 0; i < cc; i++) {
+            idx[i] = i;
+            View ch = rv.getChildAt(i);
+            Object z = ch != null && sTaskView.isInstance(ch) ? XposedHelpers.getAdditionalInstanceField(ch, F_Z) : null;
+            key[i] = z instanceof Float ? (Float) z : -1000f;
+        }
+        Arrays.sort(idx, (a, b) -> Float.compare(key[a], key[b]));
+        int[] order = new int[cc];
+        for (int i = 0; i < cc; i++) order[i] = idx[i];
+        XposedHelpers.setAdditionalInstanceField(rv, F_ORDER, order);
+        if (!Boolean.TRUE.equals(XposedHelpers.getAdditionalInstanceField(rv, F_ORDER_ON))) {
+            XposedHelpers.callMethod(rv, "setChildrenDrawingOrderEnabled", true);
+            XposedHelpers.setAdditionalInstanceField(rv, F_ORDER_ON, true);
+            if (!sOrderLogged) {
+                sOrderLogged = true;
+                L.i("stack: urutan gambar kartu diatur sendiri (anak=" + cc + ")");
+            }
         }
     }
 
@@ -347,7 +395,7 @@ final class StackingRecents {
             if (weight[i] > 0.98f && c != sRunning && c.getAlpha() != 1f) c.setAlpha(1f);
             float z = 100f + 10f * clamp(p, -9f, 9f);   // kanan selalu di atas kiri
             XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
-            c.setTranslationZ(z);
+            // urutan tumpukan diatur lewat getChildDrawingOrder, bukan translationZ
             XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
             c.setTranslationX(offset);
             IosRecents.setLabelFocus(c, 1f - Math.abs(p) * 2f);
@@ -356,6 +404,14 @@ final class StackingRecents {
 
     /** Dipanggil kalau fitur dimatiin pas recents lagi kebuka: balikin posisi kartu. */
     private static void undo(ViewGroup rv) {
+        if (XposedHelpers.getAdditionalInstanceField(rv, F_ORDER) != null) {
+            XposedHelpers.removeAdditionalInstanceField(rv, F_ORDER);
+            XposedHelpers.removeAdditionalInstanceField(rv, F_ORDER_ON);
+            try {
+                XposedHelpers.callMethod(rv, "setChildrenDrawingOrderEnabled", false);
+            } catch (Throwable ignored) {
+            }
+        }
         for (int i = 0; i < rv.getChildCount(); i++) {
             View c = rv.getChildAt(i);
             if (c == null || !sTaskView.isInstance(c)) continue;
