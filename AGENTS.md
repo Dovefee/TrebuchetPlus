@@ -53,6 +53,7 @@ Baca file ini sampai habis sebelum ngubah kode. Jawab user pakai bahasa Indonesi
 | `trebuchetplus_dt2s` | 1 | double tap to sleep |
 | `trebuchetplus_stack` | 1 | stacking on/off |
 | `trebuchetplus_stack_mode` | 1 | 1 = iOS, 0 = v3 lama |
+| `trebuchetplus_stack_diag` | 0 | capture diagnostik stacking maks. 12 detik |
 | `trebuchetplus_stack_spacing` / `_tight` | 4.7 / 0.72 | parameter mode v3 |
 | `trebuchetplus_ios_peek` | 0.36 | lebar tumpukan kiri (x lebar kartu) |
 | `trebuchetplus_ios` | 1 | semua bagian iOS (R) |
