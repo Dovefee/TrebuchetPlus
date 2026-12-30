@@ -8,9 +8,8 @@ import de.robv.android.xposed.XC_MethodHook;
 
 /**
  * Cek target hook tiap launcher start (OK/MISS). Nggak ngubah perilaku launcher.
- * Ekspektasi = hasil cek method yang DIDEKLARASI di dex TrebuchetQuickStep ROM
- * (lineage-18.1-20261205 Mi8937_4_19). Beda dari ekspektasi -> "!UNEXPECTED"
- * (artinya Trebuchet berubah, misal habis update ROM).
+ * Ekspektasi = hasil cek method yang dideklarasi pada build Trebuchet yang ditargetkan.
+ * Beda dari ekspektasi -> "!UNEXPECTED" (signature atau versi Trebuchet mungkin berubah).
  * Hasil normal: OK=30 MISS=3 UNEXPECTED=0.
  */
 final class HookProbe {

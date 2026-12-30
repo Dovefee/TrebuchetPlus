@@ -14,28 +14,8 @@ import de.robv.android.xposed.XC_MethodHook;
 import de.robv.android.xposed.XposedHelpers;
 
 /**
- * Fitur: stacking recents ala iOS.
- *
- * Port dari mod AOSPStackingRecent A10-A11 v3 Custom (yang udah lancar di HP), yang aslinya
- * turunan C70246247/AOSPStackingRecent (BuildSession). Rumus & angka disamain sama v3
- * (hasil bongkar dex v3). Di Android 11 yang beneran jalan dari v3 cuma 2 hook ini:
- *   - RecentsView#updateCurveProperties()  (after)  -> atur posisi/skala/alpha/z tiap kartu
- *   - TaskView#resetViewTransforms()       (after)  -> pasang ulang posisi & z setelah di-reset
- * Hook lain di v3 (getPageSpacing, onMeasure, getTaskViewAt(float,float)) nggak kepasang di A11
- * karena method-nya nggak dideklarasi di RecentsView, jadi sengaja nggak dibawa.
- * Juga sengaja NGGAK nge-hook computeScroll/onLayout/touch (biar nggak geter kayak v4).
- *
- * Setting (dibaca ulang tiap ~1 detik, nggak perlu restart):
- *   matiin  : adb shell settings put global trebuchetplus_stack 0
- *   nyalain : adb shell settings delete global trebuchetplus_stack
- *   jarak   : adb shell settings put global trebuchetplus_stack_spacing 4.7   (default v3)
- *   rapet   : adb shell settings put global trebuchetplus_stack_tight 0.72    (default v3)
- *   mode    : adb shell settings put global trebuchetplus_stack_mode 0   (0 = v3, 1 = iOS, default 1)
- *   iOS     : adb shell settings put global trebuchetplus_ios_peek 0.36  (lebar tumpukan kiri, x lebar kartu)
- *
- * Mode iOS: posisi kartu = fungsi langsung dari posisi scroll (nggak ada smoothing antar frame,
- * jadi nggak bisa geter). Kanan nutup kartu fokus ~12%, kiri numpuk makin rapet.
- * Kartu fokus (tengah) offset-nya 0, jadi transisi swipe-up dari app tetap mulus.
+ * Positions recents task cards as a stack using the scroll position and
+ * dismissal gesture state provided by Launcher3.
  */
 final class StackingRecents {
 
@@ -44,8 +24,9 @@ final class StackingRecents {
     static final String KEY_TIGHT = "trebuchetplus_stack_tight";
     static final String KEY_MODE = "trebuchetplus_stack_mode";
     static final String KEY_PEEK = "trebuchetplus_ios_peek";
+
     static final float DEF_PEEK = 0.36f;
-    static final float RIGHT_GAP = 0.875f;   // kartu kanan mulai di 87.5% lebar kartu fokus
+    static final float RIGHT_GAP = 0.875f;
     static final float DEF_SPACING = 4.7f;
     static final float DEF_TIGHT = 0.72f;
 
@@ -53,304 +34,387 @@ final class StackingRecents {
     static final String TV = "com.android.quickstep.views.TaskView";
     static final String OH = "com.android.launcher3.touch.PagedOrientationHandler";
 
-    private static final String F_OFFSET = "tp_stack_offset";
-    private static final String F_Z = "tp_stack_z";
+    private static final String OFFSET_FIELD = "tp_stack_offset";
+    private static final String DEPTH_FIELD = "tp_stack_z";
 
-    private static Class<?> sTaskView;
-    private static Method sGetHandler, sPrimaryScroll, sMeasuredSize;
+    private static Class<?> sTaskViewClass;
+    private static Method sOrientationHandlerMethod;
+    private static Method sPrimaryScrollMethod;
+    private static Method sMeasuredSizeMethod;
 
-    private static long sCfgAt;
-    private static boolean sOn = true;
-    private static float sSpacing = DEF_SPACING, sTight = DEF_TIGHT, sPeek = DEF_PEEK;
+    private static long sLastConfigRead;
+    private static boolean sEnabled = true;
     private static int sMode = 1;
-    private static boolean sRunLogged, sErrLogged;
-    /** Kartu app yang lagi jalan. Alpha-nya diatur Trebuchet (0 selama gesture = live tile). */
-    private static View sRunning;
+    private static float sSpacing = DEF_SPACING;
+    private static float sTightness = DEF_TIGHT;
+    private static float sPeek = DEF_PEEK;
+    private static boolean sFirstLayoutLogged;
+    private static boolean sErrorLogged;
+    private static View sRunningTask;
 
     private StackingRecents() {}
 
-    static void install(ClassLoader cl) {
-        sTaskView = Hooks.cls(cl, TV);
-        Class<?> rv = Hooks.cls(cl, RV);
-        Class<?> oh = Hooks.cls(cl, OH);
-        if (sTaskView == null || rv == null || oh == null) {
+    static void install(ClassLoader classLoader) {
+        sTaskViewClass = Hooks.cls(classLoader, TV);
+        Class<?> recentsClass = Hooks.cls(classLoader, RV);
+        Class<?> orientationClass = Hooks.cls(classLoader, OH);
+        if (sTaskViewClass == null || recentsClass == null || orientationClass == null) {
             L.i("MISS stack: class RecentsView/TaskView/PagedOrientationHandler nggak lengkap");
             return;
         }
-        sGetHandler = method(rv, "getPagedOrientationHandler");
-        sPrimaryScroll = method(oh, "getPrimaryScroll", View.class);
-        sMeasuredSize = method(oh, "getMeasuredSize", View.class);
-        if (sGetHandler == null || sPrimaryScroll == null || sMeasuredSize == null) {
+
+        sOrientationHandlerMethod = findMethod(recentsClass, "getPagedOrientationHandler");
+        sPrimaryScrollMethod = findMethod(orientationClass, "getPrimaryScroll", View.class);
+        sMeasuredSizeMethod = findMethod(orientationClass, "getMeasuredSize", View.class);
+        if (sOrientationHandlerMethod == null || sPrimaryScrollMethod == null || sMeasuredSizeMethod == null) {
             L.i("stack: dibatalin, method orientasi nggak lengkap");
             return;
         }
 
-        Hooks.hook(cl, RV, "updateCurveProperties", new XC_MethodHook() {
+        Hooks.hook(classLoader, RV, "updateCurveProperties", new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
                 try {
-                    apply((ViewGroup) param.thisObject);
+                    updateCards((ViewGroup) param.thisObject);
                 } catch (Throwable t) {
-                    if (!sErrLogged) {
-                        sErrLogged = true;
+                    if (!sErrorLogged) {
+                        sErrorLogged = true;
                         L.e("stack: error di updateCurveProperties (dilog sekali)", t);
                     }
                 }
             }
         });
 
-        Hooks.hook(cl, TV, "resetViewTransforms", new XC_MethodHook() {
+        Hooks.hook(classLoader, TV, "resetViewTransforms", new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
-                if (!sOn) return;
-                View child = (View) param.thisObject;
-                Object z = XposedHelpers.getAdditionalInstanceField(child, F_Z);
-                Object off = XposedHelpers.getAdditionalInstanceField(child, F_OFFSET);
-                if (z instanceof Float) child.setTranslationZ((Float) z);
-                if (off instanceof Float) child.setTranslationX((Float) off);
+                if (!sEnabled) return;
+                View card = (View) param.thisObject;
+                Object savedDepth = XposedHelpers.getAdditionalInstanceField(card, DEPTH_FIELD);
+                Object savedOffset = XposedHelpers.getAdditionalInstanceField(card, OFFSET_FIELD);
+                if (savedDepth instanceof Float) card.setTranslationZ((Float) savedDepth);
+                if (savedOffset instanceof Float) card.setTranslationX((Float) savedOffset);
             }
         });
     }
 
-    private static Method method(Class<?> k, String name, Object... params) {
-        Method m = XposedHelpers.findMethodExactIfExists(k, name, params);
-        L.i((m != null ? "OK   " : "MISS ") + Hooks.id(k.getName(), name, params, params.length) + " (stack)");
-        if (m != null) m.setAccessible(true);
-        return m;
+    private static Method findMethod(Class<?> owner, String name, Object... parameterTypes) {
+        Method method = XposedHelpers.findMethodExactIfExists(owner, name, parameterTypes);
+        L.i((method != null ? "OK   " : "MISS ")
+                + Hooks.id(owner.getName(), name, parameterTypes, parameterTypes.length) + " (stack)");
+        if (method != null) method.setAccessible(true);
+        return method;
     }
 
-    private static void readConfig(ContentResolver cr) {
+    private static void refreshSettings(ContentResolver resolver) {
         long now = SystemClock.uptimeMillis();
-        if (now - sCfgAt < 1000 && sCfgAt != 0) return;
-        sCfgAt = now;
-        boolean on = Settings.Global.getInt(cr, KEY_ON, 1) != 0;
-        float sp = Settings.Global.getFloat(cr, KEY_SPACING, DEF_SPACING);
-        float ti = Settings.Global.getFloat(cr, KEY_TIGHT, DEF_TIGHT);
-        int mode = Settings.Global.getInt(cr, KEY_MODE, 1);
-        float pk = Settings.Global.getFloat(cr, KEY_PEEK, DEF_PEEK);
-        if (pk < 0.1f || pk > 0.8f) pk = DEF_PEEK;
-        if (on != sOn || sp != sSpacing || ti != sTight || mode != sMode || pk != sPeek || !sRunLogged) {
-            L.i("stack: " + (on ? "ON" : "OFF") + " mode=" + (mode == 0 ? "v3" : "ios")
-                    + " spacing=" + sp + " tight=" + ti + " peek=" + pk);
+        if (sLastConfigRead != 0 && now - sLastConfigRead < 1000) return;
+        sLastConfigRead = now;
+
+        boolean enabled = Settings.Global.getInt(resolver, KEY_ON, 1) != 0;
+        float spacing = Settings.Global.getFloat(resolver, KEY_SPACING, DEF_SPACING);
+        float tightness = Settings.Global.getFloat(resolver, KEY_TIGHT, DEF_TIGHT);
+        int mode = Settings.Global.getInt(resolver, KEY_MODE, 1);
+        float peek = Settings.Global.getFloat(resolver, KEY_PEEK, DEF_PEEK);
+        if (peek < 0.1f || peek > 0.8f) peek = DEF_PEEK;
+
+        if (enabled != sEnabled || spacing != sSpacing || tightness != sTightness
+                || mode != sMode || peek != sPeek || !sFirstLayoutLogged) {
+            L.i("stack: " + (enabled ? "ON" : "OFF") + " mode=" + (mode == 0 ? "v3" : "ios")
+                    + " spacing=" + spacing + " tight=" + tightness + " peek=" + peek);
         }
+        sEnabled = enabled;
+        sSpacing = spacing;
+        sTightness = tightness;
         sMode = mode;
-        sPeek = pk;
-        sOn = on;
-        sSpacing = sp;
-        sTight = ti;
+        sPeek = peek;
     }
 
-    private static void apply(ViewGroup rv) throws Exception {
-        readConfig(rv.getContext().getContentResolver());
-        if (!sOn) {
-            undo(rv);
+    private static void updateCards(ViewGroup recents) throws Exception {
+        refreshSettings(recents.getContext().getContentResolver());
+        if (!sEnabled) {
+            clearCardOffsets(recents);
             return;
         }
-        Object handler = sGetHandler.invoke(rv);
-        if (handler == null) return;
-        final float spacing = sSpacing, tight = sTight;
-        int scroll = (Integer) sPrimaryScroll.invoke(handler, rv);
-        int size = (Integer) sMeasuredSize.invoke(handler, rv);
-        if (size <= 0) return;
-        float center = scroll + size / 2f;
 
+        Object orientation = sOrientationHandlerMethod.invoke(recents);
+        if (orientation == null) return;
+        int scroll = (Integer) sPrimaryScrollMethod.invoke(orientation, recents);
+        int viewportSize = (Integer) sMeasuredSizeMethod.invoke(orientation, recents);
+        if (viewportSize <= 0) return;
+
+        List<View> cards = taskCards(recents);
+        if (cards.isEmpty()) return;
+        if (!sFirstLayoutLogged) {
+            sFirstLayoutLogged = true;
+            L.i("stack: jalan, kartu=" + cards.size() + " size=" + viewportSize);
+        }
+
+        float step = cardStep(cards, viewportSize);
+        View runningTask = runningTask(recents);
+        sRunningTask = runningTask;
+        CardState[] states = measureCardStates(cards, runningTask, scroll + viewportSize / 2f);
+
+        if (sMode == 0) {
+            applyV3Layout(states, cards.size(), viewportSize, step, sSpacing, sTightness);
+        } else {
+            applyIosLayout(states, cards.size(), step, sPeek, runningTask);
+        }
+    }
+
+    private static List<View> taskCards(ViewGroup recents) {
         List<View> cards = new ArrayList<>();
-        for (int i = 0; i < rv.getChildCount(); i++) {
-            View c = rv.getChildAt(i);
-            if (c != null && sTaskView.isInstance(c)) cards.add(c);
+        for (int i = 0; i < recents.getChildCount(); i++) {
+            View child = recents.getChildAt(i);
+            if (child != null && sTaskViewClass.isInstance(child)) cards.add(child);
         }
-        int n = cards.size();
-        if (n == 0) return;
-        if (!sRunLogged) {
-            sRunLogged = true;
-            L.i("stack: jalan, kartu=" + n + " size=" + size);
-        }
+        return cards;
+    }
 
-        float step = size * 0.55f;
-        if (n >= 2) {
-            float d = Math.abs(cards.get(1).getLeft() - cards.get(0).getLeft());
-            if (d > 10f) step = d;
+    private static float cardStep(List<View> cards, int viewportSize) {
+        float step = viewportSize * 0.55f;
+        if (cards.size() >= 2) {
+            float measured = Math.abs(cards.get(1).getLeft() - cards.get(0).getLeft());
+            if (measured > 10f) step = measured;
         }
+        return step;
+    }
 
-        // Kartu app yang lagi jalan sengaja dibikin transparan sama Trebuchet selama gesture
-        // swipe-up (yang kelihatan itu jendela app aslinya, "live tile"). Dulu itu kebaca sebagai
-        // "kartu lagi ditutup", jadi kartu kiri ketarik ke tengah lalu lompat pas gesture selesai.
-        View running = null;
+    private static View runningTask(ViewGroup recents) {
         try {
-            Object r = XposedHelpers.callMethod(rv, "getRunningTaskView");
-            if (r instanceof View) running = (View) r;
+            Object task = XposedHelpers.callMethod(recents, "getRunningTaskView");
+            return task instanceof View ? (View) task : null;
         } catch (Throwable ignored) {
+            return null;
         }
-        sRunning = running;
+    }
 
-        float[] dist = new float[n], prog = new float[n], weight = new float[n];
-        for (int i = 0; i < n; i++) {
-            View c = cards.get(i);
-            dist[i] = c.getLeft() + c.getWidth() / 2f - center;
-            if (c == running && Math.abs(c.getTranslationY()) < 1f) {
-                prog[i] = 0f;
-                weight[i] = 1f;
-                continue;
+    private static CardState[] measureCardStates(List<View> cards, View runningTask, float viewportCenter) {
+        CardState[] states = new CardState[cards.size()];
+        for (int i = 0; i < cards.size(); i++) {
+            View card = cards.get(i);
+            float distance = card.getLeft() + card.getWidth() / 2f - viewportCenter;
+            float progress;
+            float weight;
+
+            if (card == runningTask && Math.abs(card.getTranslationY()) < 1f) {
+                progress = 0f;
+                weight = 1f;
+            } else {
+                float drag = dismissalCurve(clamp(
+                        Math.abs(card.getTranslationY()) / Math.max(1f, card.getHeight() * 0.65f),
+                        0f, 1f));
+                float fade = card.getAlpha() < 0.98f && Math.abs(card.getTranslationY()) > 1f
+                        ? dismissalCurve(clamp(1f - card.getAlpha(), 0f, 1f))
+                        : 0f;
+                progress = Math.max(drag, fade);
+                weight = card.getVisibility() == View.VISIBLE && card.getAlpha() >= 0.05f
+                        ? 1f - progress : 0f;
             }
-            float drag = curve(clamp(Math.abs(c.getTranslationY()) / Math.max(1f, c.getHeight() * 0.65f), 0f, 1f));
-            // alpha cuma dihitung kalau kartunya emang lagi gerak keluar (swipe tutup)
-            float fade = (c.getAlpha() < 0.98f && Math.abs(c.getTranslationY()) > 1f)
-                    ? curve(clamp(1f - c.getAlpha(), 0f, 1f)) : 0f;
-            prog[i] = Math.max(drag, fade);
-            weight[i] = (c.getVisibility() == View.VISIBLE && c.getAlpha() >= 0.05f) ? 1f - prog[i] : 0f;
+            states[i] = new CardState(card, distance, progress, weight);
         }
+        return states;
+    }
 
-        if (sMode != 0) {
-            applyIos(cards, dist, prog, weight, step);
-            return;
-        }
+    private static void applyV3Layout(CardState[] states, int cardCount, int viewportSize,
+                                      float step, float spacing, float tightness) {
+        for (int i = 0; i < cardCount; i++) {
+            CardState current = states[i];
+            View card = current.card;
+            float distance = current.distance;
+            IosRecents.setLabelFocus(card, 1f);
 
-        for (int i = 0; i < n; i++) {
-            View c = cards.get(i);
-            float d = dist[i];
-            IosRecents.setLabelFocus(c, 1f);
-
-            if (weight[i] <= 0f && (c.getVisibility() != View.VISIBLE || c.getAlpha() < 0.01f)) {
-                XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, 0f);
-                XposedHelpers.setAdditionalInstanceField(c, F_Z, 0f);
+            if (shouldClearTransform(current)) {
+                rememberTransform(card, 0f, 0f);
                 continue;
             }
 
             float offset;
-            if (d <= 0f) {
-                // kiri + tengah: numpuk ke kiri
-                float rank = 0f, pull = 0f;
-                for (int j = 0; j < n; j++) {
-                    if (j == i || dist[j] <= d) continue;
-                    if (weight[j] > 0.01f) {
-                        float rw = clamp((dist[j] - 40f) / 80f, 0f, 1f);
-                        if (rw < 1f) rank += weight[j] * (1f - rw);
-                    }
-                    if (dist[j] < 60f && prog[j] > pull) pull = prog[j];
-                }
-                float vd = Math.min(0f, d + pull * step);
-                float avd = Math.abs(vd);
-                float peek = clamp(14f * spacing, size * 0.03f, size * 0.12f);
-                float stackTarget = -rank * peek;
-                float baseK = 55f * spacing;
-                float exponent = 0.8f * tight + 1.2f + rank * 0.05f;
-                float hill = (float) (1.0 / (1.0 + Math.pow(avd / baseK, exponent)));
-                float target = Math.min(0f, vd * hill + (1f - hill) * stackTarget);
-                offset = target - d;
-
-                float vp = Math.min(1f, avd / (size * 2.5f));
-                float scale = 1f - vp * 0.2f;
-                c.setScaleX(scale);
-                c.setScaleY(scale);
-                if (weight[i] > 0.98f && c != sRunning) c.setAlpha(1f - 0.2f * vp);
-                float z = 100f - rank;
-                XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
-                c.setTranslationZ(z);
-            } else {
-                // kanan: nempel ke kartu tengah, numpuk di atas
+            if (distance <= 0f) {
+                float rank = 0f;
                 float pull = 0f;
-                for (int j = 0; j < n; j++) {
-                    if (j == i) continue;
-                    if (dist[j] < d && dist[j] >= -40f && prog[j] > pull) pull = prog[j];
+                for (int j = 0; j < cardCount; j++) {
+                    CardState other = states[j];
+                    if (j == i || other.distance <= distance) continue;
+                    if (other.weight > 0.01f) {
+                        float rankWeight = clamp((other.distance - 40f) / 80f, 0f, 1f);
+                        if (rankWeight < 1f) rank += other.weight * (1f - rankWeight);
+                    }
+                    if (other.distance < 60f && other.progress > pull) pull = other.progress;
                 }
-                float vd = Math.max(0f, d - pull * step);
-                float avd = Math.abs(vd);
-                float z = (i == n - 1) ? 200f : 150f - i;
-                XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
-                c.setTranslationZ(z);
-                float peekR = clamp(35f * spacing, size * 0.08f, size * 0.25f);
-                float decay = Math.min(1f, avd / (size * 0.8f));
-                float pos = Math.max(0f, vd - peekR * decay);
-                offset = pos - d;
 
-                float p = Math.min(1f, avd / (size * 1.5f));
-                float scale = 1f + 0.04f * p;
-                c.setScaleX(scale);
-                c.setScaleY(scale);
-                if (weight[i] > 0.98f && c != sRunning) c.setAlpha(1f - 0.02f * p);
+                float virtualDistance = Math.min(0f, distance + pull * step);
+                float absoluteDistance = Math.abs(virtualDistance);
+                float peek = clamp(14f * spacing, viewportSize * 0.03f, viewportSize * 0.12f);
+                float stackTarget = -rank * peek;
+                float base = 55f * spacing;
+                float exponent = 0.8f * tightness + 1.2f + rank * 0.05f;
+                float hill = (float) (1.0 / (1.0 + Math.pow(absoluteDistance / base, exponent)));
+                float target = Math.min(0f,
+                        virtualDistance * hill + (1f - hill) * stackTarget);
+                offset = target - distance;
+
+                float progress = Math.min(1f, absoluteDistance / (viewportSize * 2.5f));
+                float scale = 1f - progress * 0.2f;
+                card.setScaleX(scale);
+                card.setScaleY(scale);
+                if (current.weight > 0.98f && card != sRunningTask) {
+                    card.setAlpha(1f - 0.2f * progress);
+                }
+                float depth = 100f - rank;
+                saveDepth(card, depth);
+            } else {
+                float pull = 0f;
+                for (int j = 0; j < cardCount; j++) {
+                    CardState other = states[j];
+                    if (j != i && other.distance < distance && other.distance >= -40f
+                            && other.progress > pull) {
+                        pull = other.progress;
+                    }
+                }
+
+                float virtualDistance = Math.max(0f, distance - pull * step);
+                float absoluteDistance = Math.abs(virtualDistance);
+                float depth = i == cardCount - 1 ? 200f : 150f - i;
+                saveDepth(card, depth);
+                float rightPeek = clamp(35f * spacing, viewportSize * 0.08f, viewportSize * 0.25f);
+                float decay = Math.min(1f, absoluteDistance / (viewportSize * 0.8f));
+                float target = Math.max(0f, virtualDistance - rightPeek * decay);
+                offset = target - distance;
+
+                float progress = Math.min(1f, absoluteDistance / (viewportSize * 1.5f));
+                float scale = 1f + 0.04f * progress;
+                card.setScaleX(scale);
+                card.setScaleY(scale);
+                if (current.weight > 0.98f && card != sRunningTask) {
+                    card.setAlpha(1f - 0.02f * progress);
+                }
             }
-            XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
-            c.setTranslationX(offset);
+            saveOffset(card, offset);
         }
     }
 
-    /** Mode iOS. Semua posisi dihitung ulang dari scroll tiap frame (tanpa lerp). */
-    private static void applyIos(List<View> cards, float[] dist, float[] prog, float[] weight, float step) {
-        int n = cards.size();
-        float peek = sPeek;
-        for (int i = 0; i < n; i++) {
-            View c = cards.get(i);
-            float d = dist[i];
-            if (weight[i] <= 0f && (c.getVisibility() != View.VISIBLE || c.getAlpha() < 0.01f)) {
-                XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, 0f);
-                XposedHelpers.setAdditionalInstanceField(c, F_Z, 0f);
+    private static void applyIosLayout(CardState[] states, int cardCount, float step,
+                                       float peek, View runningTask) {
+        for (int i = 0; i < cardCount; i++) {
+            CardState current = states[i];
+            View card = current.card;
+            float distance = current.distance;
+            if (shouldClearTransform(current)) {
+                rememberTransform(card, 0f, 0f);
                 continue;
             }
-            float w = c.getWidth();
-            if (w <= 0f || step <= 0f) continue;
 
-            // "pull": kalau kartu di antara lagi di-swipe buat ditutup, kartu ini ikut geser ngisi
-            float vd;
-            if (d <= 0f) {
+            float width = card.getWidth();
+            if (width <= 0f || step <= 0f) continue;
+
+            float virtualDistance;
+            if (distance <= 0f) {
                 float pull = 0f;
-                for (int j = 0; j < n; j++) {
-                    if (j != i && dist[j] > d && dist[j] < 60f && prog[j] > pull) pull = prog[j];
+                for (int j = 0; j < cardCount; j++) {
+                    CardState other = states[j];
+                    if (j != i && other.distance > distance && other.distance < 60f
+                            && other.progress > pull) {
+                        pull = other.progress;
+                    }
                 }
-                vd = Math.min(0f, d + pull * step);
+                virtualDistance = Math.min(0f, distance + pull * step);
             } else {
                 float pull = 0f;
-                for (int j = 0; j < n; j++) {
-                    if (j != i && dist[j] < d && dist[j] >= -40f && prog[j] > pull) pull = prog[j];
+                for (int j = 0; j < cardCount; j++) {
+                    CardState other = states[j];
+                    if (j != i && other.distance < distance && other.distance >= -40f
+                            && other.progress > pull) {
+                        pull = other.progress;
+                    }
                 }
-                vd = Math.max(0f, d - pull * step);
+                virtualDistance = Math.max(0f, distance - pull * step);
             }
 
-            float p = vd / step;      // 0 = kartu fokus, 1 = satu kartu ke kanan, -1 = ke kiri
-            float target, scale;
-            if (p >= 0f) {
-                target = p * RIGHT_GAP * w;
+            float position = virtualDistance / step;
+            float target;
+            float scale;
+            if (position >= 0f) {
+                target = position * RIGHT_GAP * width;
                 scale = 1f;
             } else {
-                float q = -p;
-                target = -w * peek * (1f - (float) Math.exp(-1.1f * q));
-                scale = 1f - 0.04f * Math.min(q, 4f);
+                float leftProgress = -position;
+                target = -width * peek * (1f - (float) Math.exp(-1.1f * leftProgress));
+                scale = 1f - 0.04f * Math.min(leftProgress, 4f);
             }
-            float offset = target - d;
+            float offset = target - distance;
 
-            c.setScaleX(scale);
-            c.setScaleY(scale);
-            if (weight[i] > 0.98f && c != sRunning && c.getAlpha() != 1f) c.setAlpha(1f);
-            float z = 100f + 10f * clamp(p, -9f, 9f);   // kanan selalu di atas kiri
-            XposedHelpers.setAdditionalInstanceField(c, F_Z, z);
-            c.setTranslationZ(z);
-            XposedHelpers.setAdditionalInstanceField(c, F_OFFSET, offset);
-            c.setTranslationX(offset);
-            IosRecents.setLabelFocus(c, 1f - Math.abs(p) * 2f);
+            card.setScaleX(scale);
+            card.setScaleY(scale);
+            if (current.weight > 0.98f && card != runningTask && card.getAlpha() != 1f) {
+                card.setAlpha(1f);
+            }
+            float depth = 100f + 10f * clamp(position, -9f, 9f);
+            saveTransform(card, offset, depth);
+            IosRecents.setLabelFocus(card, 1f - Math.abs(position) * 2f);
         }
     }
 
-    /** Dipanggil kalau fitur dimatiin pas recents lagi kebuka: balikin posisi kartu. */
-    private static void undo(ViewGroup rv) {
-        for (int i = 0; i < rv.getChildCount(); i++) {
-            View c = rv.getChildAt(i);
-            if (c == null || !sTaskView.isInstance(c)) continue;
-            Object off = XposedHelpers.getAdditionalInstanceField(c, F_OFFSET);
-            if (off instanceof Float && (Float) off != 0f) {
-                c.setTranslationX(0f);
-                c.setTranslationZ(0f);
+    private static boolean shouldClearTransform(CardState state) {
+        View card = state.card;
+        return state.weight <= 0f
+                && (card.getVisibility() != View.VISIBLE || card.getAlpha() < 0.01f);
+    }
+
+    private static void saveTransform(View card, float offset, float depth) {
+        saveDepth(card, depth);
+        saveOffset(card, offset);
+    }
+
+    private static void rememberTransform(View card, float offset, float depth) {
+        XposedHelpers.setAdditionalInstanceField(card, DEPTH_FIELD, depth);
+        XposedHelpers.setAdditionalInstanceField(card, OFFSET_FIELD, offset);
+    }
+
+    private static void saveOffset(View card, float offset) {
+        XposedHelpers.setAdditionalInstanceField(card, OFFSET_FIELD, offset);
+        card.setTranslationX(offset);
+    }
+
+    private static void saveDepth(View card, float depth) {
+        XposedHelpers.setAdditionalInstanceField(card, DEPTH_FIELD, depth);
+        card.setTranslationZ(depth);
+    }
+
+    private static void clearCardOffsets(ViewGroup recents) {
+        for (int i = 0; i < recents.getChildCount(); i++) {
+            View card = recents.getChildAt(i);
+            if (card == null || !sTaskViewClass.isInstance(card)) continue;
+            Object offset = XposedHelpers.getAdditionalInstanceField(card, OFFSET_FIELD);
+            if (offset instanceof Float && (Float) offset != 0f) {
+                card.setTranslationX(0f);
+                card.setTranslationZ(0f);
             }
-            XposedHelpers.removeAdditionalInstanceField(c, F_OFFSET);
-            XposedHelpers.removeAdditionalInstanceField(c, F_Z);
+            XposedHelpers.removeAdditionalInstanceField(card, OFFSET_FIELD);
+            XposedHelpers.removeAdditionalInstanceField(card, DEPTH_FIELD);
         }
     }
 
-    /** Sama kayak customCurve di v3: c^2 * (2.5 - 1.5c). */
-    private static float curve(float x) {
-        float c = clamp(x, 0f, 1f);
-        return c * c * (2.5f - 1.5f * c);
+    private static float dismissalCurve(float value) {
+        float bounded = clamp(value, 0f, 1f);
+        return bounded * bounded * (2.5f - 1.5f * bounded);
     }
 
-    private static float clamp(float v, float min, float max) {
-        return v < min ? min : (v > max ? max : v);
+    private static float clamp(float value, float minimum, float maximum) {
+        return value < minimum ? minimum : (value > maximum ? maximum : value);
+    }
+
+    private static final class CardState {
+        final View card;
+        final float distance;
+        final float progress;
+        final float weight;
+
+        CardState(View card, float distance, float progress, float weight) {
+            this.card = card;
+            this.distance = distance;
+            this.progress = progress;
+            this.weight = weight;
+        }
     }
 }
