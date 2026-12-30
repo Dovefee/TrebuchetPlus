@@ -37,9 +37,3 @@ Not a standalone launcher and does not replace or modify the Trebuchet APK.
 Push to `main` or create a `v*` tag to automatically build the APK via `.github/workflows/build.yml`.
 
 ### Windows (PowerShell 7, no Android Studio required)
-```powershell
-.\scripts\setup-sdk.ps1      # Configure JAVA_HOME (JDK 21) + Android SDK + local.properties
-.\scripts\new-keystore.ps1   # Generate your own keystore + keystore.properties
-.\gradlew.bat assembleDebug  # Output: app\build\outputs\apk\debug\app-debug.apk
-.\scripts\release.ps1        # Build release APK
-.\scripts\deploy.ps1         # Deploy & inspect logs
