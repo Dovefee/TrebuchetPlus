@@ -5,11 +5,9 @@ Baca file ini sampai habis sebelum ngubah kode. Jawab user pakai bahasa Indonesi
 ## 1. Project ini apa
 - Module **Xposed API legacy (82)**, scope **`com.android.launcher3`** = Trebuchet sistem bawaan ROM.
   **Bukan** launcher baru, **bukan** edit/re-sign APK Trebuchet.
-- Device: Xiaomi Redmi 5A (riva), SD425, RAM 2 GB. ROM `lineage-18.1-20261205-UNOFFICIAL-Mi8937_4_19`
-  (Android 11 / SDK 30). Root BakaSU (KernelSU) + Zygisk Next + **Vector v2.2** (LSPosed fork).
-- Trebuchet di HP: `/system_ext/priv-app/TrebuchetQuickStep/TrebuchetQuickStep.apk`,
-  SHA-256 `DFE3B91F54286BFA7791EF488678FCF729B532DA50AB72DF4C5C164760F39F4B`.
-  Kalau hash beda (ROM update) -> semua nama hook di bawah wajib dicek ulang.
+- Target device/ROM: `<DEVICE_MODEL>` / `<ROM_BUILD>`; validasi hook terhadap build Trebuchet yang dipakai untuk pengujian.
+- Detail instalasi Trebuchet (opsional): `<TREBUCHET_APK_PATH>`; SHA-256: `<TREBUCHET_APK_SHA256>`.
+  Jika build Trebuchet berubah, verifikasi ulang nama dan signature hook.
 
 ## 2. Pembagian kerja
 - **AI nulis kode + kasih perintah PowerShell 7 yang tinggal di-copas.** User build & tes di laptop
@@ -28,7 +26,7 @@ Baca file ini sampai habis sebelum ngubah kode. Jawab user pakai bahasa Indonesi
 - **Selalu cek baris `vX.Y.Z loaded` di log** sebelum percaya hasil tes. Pernah kejadian Vector masih
   jalanin versi lama walau APK baru udah ke-install (makanya ada jeda 3 detik di deploy.ps1).
 - Probe normal tiap launcher start: `probe done: OK=30 MISS=3 UNEXPECTED=0`.
-- Toolchain: AGP 9.5.3, Gradle 9.6.0, JDK 21 (`JAVA_HOME`), SDK `C:\Android\Sdk` (platform 36,
+- Toolchain: AGP 9.5.3, Gradle 9.6.0, JDK 21 (`JAVA_HOME`), Android SDK via `ANDROID_HOME`/`ANDROID_SDK_ROOT` (platform 36,
   build-tools 36.0.0; `sdkmanager` deprecated -> Android CLI `android sdk install platforms/android-36`).
 - Signing: keystore di luar repo (`keystore.properties`, di-ignore git). Debug & release key sama.
 - Versi: naikin `versionCode` + `versionName` di `app/build.gradle.kts` tiap build yang dikirim ke user.
@@ -95,7 +93,7 @@ Baca file ini sampai habis sebelum ngubah kode. Jawab user pakai bahasa Indonesi
 
 ## 7. Known issue + sejarah gagal (BACA sebelum nyentuh stacking)
 **Known issue:** waktu swipe-up dari app lalu jari **ditahan**, tumpukan kiri kadang kedip / ketuker urutannya.
-Selain itu stacking normal (geser, tap, dismiss, Clear all). Upstream juga masih punya TODO "Fix Animation Bug".
+Selain itu stacking normal (geser, tap, dismiss, Clear all).
 
 Yang udah dicoba dan **gagal** (semua di-revert di v0.6.9, StackingRecents = isi tag v0.6.4):
 - v0.6.5: titik tengah dari kartu running -> log buktiin titik tengah emang udah bener.
@@ -120,6 +118,5 @@ Kemungkinan arah: matiin pull/gap-fill punya kita kalau Trebuchet lagi ngisi cel
 - Fix kedip (lihat aturan di bagian 7).
 
 ## 10. Referensi
-- Upstream stacking: https://github.com/C70246247/AOSPStackingRecent (tanpa file lisensi).
-- APK patokan (simpan di luar repo, `D:\Data\los\ref`): `TrebuchetQuickStep-hp.apk`,
-  `AOSPStackingRecent-A10-A11-v3-Custom.apk` (port lama user, rumus stacking mode v3 diambil dari sini).
+- Saat memvalidasi hook, gunakan build Trebuchet yang memang ditargetkan dan cocokkan signature method dengan probe.
+- Referensi APK lokal (opsional): `<REFERENCE_APK_DIRECTORY>`.

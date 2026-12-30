@@ -69,7 +69,7 @@
 - `IosRecents`: tombol Clear all di samping Screenshot (`RecentsView#dismissAllTasks`), sudut kartu 20dp
   (`TaskCornerRadius#get`), ikon kiri atas + nama app (`TaskView#setOrientationState/setIcon`),
   background lebih gelap 0.65 (`OverviewState#getOverviewScrimAlpha`, bawaan 0.5).
-- Blur nggak dipakai: `ro.surface_flinger.supports_background_blur` kosong di riva.
+- Blur nggak dipakai: `ro.surface_flinger.supports_background_blur` kosong di target device.
 - Info RAM: format `RAM bebas <MB> / <total GB>`.
 - Setting `trebuchetplus_ios*` (lihat komentar di IosRecents.java).
 
