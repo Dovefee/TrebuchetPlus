@@ -2,7 +2,13 @@
 # Pakai: .\scripts\setup-sdk.ps1   (aman dijalanin ulang; yang udah ada di-skip)
 $ErrorActionPreference = 'Stop'
 $proj    = Split-Path $PSScriptRoot -Parent
-$sdkRoot = 'C:\Android\Sdk'
+$sdkRoot = if ($env:ANDROID_HOME) {
+    $env:ANDROID_HOME
+} elseif ($env:ANDROID_SDK_ROOT) {
+    $env:ANDROID_SDK_ROOT
+} else {
+    Join-Path $env:LOCALAPPDATA 'Android\Sdk'
+}
 $cltVer  = '17093898'
 $cltSha1 = '967EC3B35648FEC8BB5720E2745B04073767A1CE'   # dari repository2-3.xml resmi Google
 $pkgs    = @('platforms/android-36', 'build-tools/36.0.0') # format Android CLI (pakai "/", bukan ";")
@@ -10,13 +16,19 @@ $pkgs    = @('platforms/android-36', 'build-tools/36.0.0') # format Android CLI 
 function Step($t) { Write-Host "`n=== $t ===" -ForegroundColor Cyan }
 
 Step '1/4 JDK 21'
-$jdk = Get-ChildItem 'C:\Program Files\Eclipse Adoptium' -Directory -Filter 'jdk-21*' -ErrorAction SilentlyContinue |
-       Sort-Object Name | Select-Object -Last 1
-if (-not $jdk -or -not (Test-Path "$($jdk.FullName)\bin\javac.exe")) {
-    throw 'JDK 21 nggak ketemu di C:\Program Files\Eclipse Adoptium.'
+$jdkHome = $env:JAVA_HOME
+if (-not $jdkHome) {
+    throw 'Set JAVA_HOME to the root directory of an installed JDK 21.'
 }
-[Environment]::SetEnvironmentVariable('JAVA_HOME', $jdk.FullName, 'User')
-$env:JAVA_HOME = $jdk.FullName
+if (-not (Test-Path (Join-Path $jdkHome 'bin\javac.exe'))) {
+    throw 'Set JAVA_HOME to the root directory of an installed JDK 21.'
+}
+$jdkRelease = Join-Path $jdkHome 'release'
+if (-not (Test-Path $jdkRelease) -or (Get-Content $jdkRelease -Raw) -notmatch '(?m)^JAVA_VERSION="21(?:\.|")') {
+    throw 'JAVA_HOME must point to a JDK 21 installation.'
+}
+[Environment]::SetEnvironmentVariable('JAVA_HOME', $jdkHome, 'User')
+$env:JAVA_HOME = $jdkHome
 & "$env:JAVA_HOME\bin\java.exe" -version
 
 Step '2/4 Android cmdline-tools'
@@ -49,7 +61,7 @@ if (-not (Test-Path "$sdkRoot\platforms\android-36\android.jar") -or -not (Test-
 }
 
 Step '4/4 local.properties'
-Set-Content "$proj\local.properties" 'sdk.dir=C\:\\Android\\Sdk'
+Set-Content "$proj\local.properties" "sdk.dir=$($sdkRoot.Replace('\', '/'))"
 Write-Host "Ditulis: $proj\local.properties"
 
 Write-Host "`n=== CEK ===" -ForegroundColor Green
