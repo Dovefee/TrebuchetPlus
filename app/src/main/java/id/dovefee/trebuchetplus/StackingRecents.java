@@ -71,6 +71,8 @@ final class StackingRecents {
             return;
         }
 
+        StackDiagnostics.install(classLoader, sTaskViewClass);
+
         Hooks.hook(classLoader, RV, "updateCurveProperties", new XC_MethodHook() {
             @Override
             protected void afterHookedMethod(MethodHookParam param) {
@@ -94,6 +96,14 @@ final class StackingRecents {
                 Object savedOffset = XposedHelpers.getAdditionalInstanceField(card, OFFSET_FIELD);
                 if (savedDepth instanceof Float) card.setTranslationZ((Float) savedDepth);
                 if (savedOffset instanceof Float) card.setTranslationX((Float) savedOffset);
+                StackDiagnostics.onTransformReset(card);
+            }
+        });
+
+        Hooks.hook(classLoader, "android.view.View", "onDetachedFromWindow", new XC_MethodHook() {
+            @Override
+            protected void afterHookedMethod(MethodHookParam param) {
+                StackDiagnostics.onDetached((View) param.thisObject);
             }
         });
     }
@@ -132,6 +142,7 @@ final class StackingRecents {
 
     private static void updateCards(ViewGroup recents) throws Exception {
         refreshSettings(recents.getContext().getContentResolver());
+        StackDiagnostics.ensureCapture(recents);
         if (!sEnabled) {
             clearCardOffsets(recents);
             return;
@@ -225,11 +236,17 @@ final class StackingRecents {
             IosRecents.setLabelFocus(card, 1f);
 
             if (shouldClearTransform(current)) {
+                StackDiagnostics.updateCard(card, childIndex(card), current.progress,
+                        current.weight, 0f, current.distance, card.getLeft(),
+                        card.getScaleX(), card.getScaleY());
                 rememberTransform(card, 0f, 0f);
                 continue;
             }
 
             float offset;
+            float measuredPull = 0f;
+            float virtualDistance;
+            float expectedScale;
             if (distance <= 0f) {
                 float rank = 0f;
                 float pull = 0f;
@@ -243,7 +260,8 @@ final class StackingRecents {
                     if (other.distance < 60f && other.progress > pull) pull = other.progress;
                 }
 
-                float virtualDistance = Math.min(0f, distance + pull * step);
+                measuredPull = pull;
+                virtualDistance = Math.min(0f, distance + pull * step);
                 float absoluteDistance = Math.abs(virtualDistance);
                 float peek = clamp(14f * spacing, viewportSize * 0.03f, viewportSize * 0.12f);
                 float stackTarget = -rank * peek;
@@ -256,6 +274,7 @@ final class StackingRecents {
 
                 float progress = Math.min(1f, absoluteDistance / (viewportSize * 2.5f));
                 float scale = 1f - progress * 0.2f;
+                expectedScale = scale;
                 card.setScaleX(scale);
                 card.setScaleY(scale);
                 if (current.weight > 0.98f && card != sRunningTask) {
@@ -273,7 +292,8 @@ final class StackingRecents {
                     }
                 }
 
-                float virtualDistance = Math.max(0f, distance - pull * step);
+                measuredPull = pull;
+                virtualDistance = Math.max(0f, distance - pull * step);
                 float absoluteDistance = Math.abs(virtualDistance);
                 float depth = i == cardCount - 1 ? 200f : 150f - i;
                 saveDepth(card, depth);
@@ -284,12 +304,16 @@ final class StackingRecents {
 
                 float progress = Math.min(1f, absoluteDistance / (viewportSize * 1.5f));
                 float scale = 1f + 0.04f * progress;
+                expectedScale = scale;
                 card.setScaleX(scale);
                 card.setScaleY(scale);
                 if (current.weight > 0.98f && card != sRunningTask) {
                     card.setAlpha(1f - 0.02f * progress);
                 }
             }
+            StackDiagnostics.updateCard(card, childIndex(card), current.progress,
+                    current.weight, measuredPull, virtualDistance, card.getLeft() + offset,
+                    expectedScale, expectedScale);
             saveOffset(card, offset);
         }
     }
@@ -301,6 +325,9 @@ final class StackingRecents {
             View card = current.card;
             float distance = current.distance;
             if (shouldClearTransform(current)) {
+                StackDiagnostics.updateCard(card, childIndex(card), current.progress,
+                        current.weight, 0f, current.distance, card.getLeft(),
+                        card.getScaleX(), card.getScaleY());
                 rememberTransform(card, 0f, 0f);
                 continue;
             }
@@ -309,6 +336,7 @@ final class StackingRecents {
             if (width <= 0f || step <= 0f) continue;
 
             float virtualDistance;
+            float measuredPull;
             if (distance <= 0f) {
                 float pull = 0f;
                 for (int j = 0; j < cardCount; j++) {
@@ -318,6 +346,7 @@ final class StackingRecents {
                         pull = other.progress;
                     }
                 }
+                measuredPull = pull;
                 virtualDistance = Math.min(0f, distance + pull * step);
             } else {
                 float pull = 0f;
@@ -328,6 +357,7 @@ final class StackingRecents {
                         pull = other.progress;
                     }
                 }
+                measuredPull = pull;
                 virtualDistance = Math.max(0f, distance - pull * step);
             }
 
@@ -344,6 +374,9 @@ final class StackingRecents {
             }
             float offset = target - distance;
 
+            StackDiagnostics.updateCard(card, childIndex(card), current.progress,
+                    current.weight, measuredPull, virtualDistance, card.getLeft() + offset,
+                    scale, scale);
             card.setScaleX(scale);
             card.setScaleY(scale);
             if (current.weight > 0.98f && card != runningTask && card.getAlpha() != 1f) {
@@ -374,11 +407,22 @@ final class StackingRecents {
     private static void saveOffset(View card, float offset) {
         XposedHelpers.setAdditionalInstanceField(card, OFFSET_FIELD, offset);
         card.setTranslationX(offset);
+        StackDiagnostics.onCustomTransform(card, "stack.saveOffset");
     }
 
     private static void saveDepth(View card, float depth) {
         XposedHelpers.setAdditionalInstanceField(card, DEPTH_FIELD, depth);
         card.setTranslationZ(depth);
+        StackDiagnostics.onCustomTransform(card, "stack.saveDepth");
+    }
+
+    private static int childIndex(View card) {
+        return card.getParent() instanceof ViewGroup
+                ? ((ViewGroup) card.getParent()).indexOfChild(card) : -1;
+    }
+
+    static boolean isTaskView(View card) {
+        return sTaskViewClass != null && sTaskViewClass.isInstance(card);
     }
 
     private static void clearCardOffsets(ViewGroup recents) {

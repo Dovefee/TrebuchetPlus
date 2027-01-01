@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.7.1-dev — diagnostik stacking (opt-in)
+- `trebuchetplus_stack_diag` (default 0) merekam maksimal 12 detik pre-draw state kartu recents
+  ke logcat, termasuk identity task, nilai dismiss/pull, transform native/custom, dan posisi aktual.
+- Capture di-buffer di memori; log dikeluarkan saat dinonaktifkan, dilepas dari window, atau durasi habis.
+- Tidak mengubah perilaku stacking.
+
 ## 0.6.9 — 2026-12-15 (stabil)
 - Revert `StackingRecents` ke isi tag v0.6.4: percobaan fix kedip v0.6.5–v0.6.8 dibatalin
   (nggak ngefek / bikin bug dismiss). Fitur iOS lain (menu ringkas, sudut, ikon, posisi kartu) tetap.
